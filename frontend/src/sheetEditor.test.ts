@@ -44,6 +44,13 @@ describe('cheatsheet editor markdown', () => {
     const once = roundTrip(SHEET)
     expect(roundTrip(once)).toBe(once)
   })
+  it('does not take money for a formula', () => {
+    const ed = new Editor({ extensions: sheetExtensions(), content: 'discounting $1 over $N$ years', contentType: 'markdown' })
+    const maths: string[] = []
+    ed.state.doc.descendants((n) => { if (n.type.name === 'inlineMath') maths.push(String(n.attrs.latex)) })
+    expect(maths).toEqual(['N'])
+    ed.destroy()
+  })
   it('parses formulas as formula nodes', () => {
     const ed = new Editor({ extensions: sheetExtensions(), content: 'a $x^2$ b\n\n$$\ny\n$$', contentType: 'markdown' })
     const types: string[] = []

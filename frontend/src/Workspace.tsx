@@ -13,6 +13,7 @@ import { Markdown } from './Markdown'
 import { go } from './route'
 import { asSel, Stage, titleOf, type Sel } from './Stage'
 import { useSwipePages } from './swipe'
+import { useSlideZoom } from './zoom'
 import { useToast } from './toast'
 import { useSlide, type ExplainState } from './useSlide'
 
@@ -113,7 +114,9 @@ export default function Workspace({ course, page, thread, onCourseChanged }: {
 
   // Two-finger horizontal swipe over the slide turns the page (§9.1)
   const onSwipe = useCallback((dir: 'next' | 'prev') => goPage(page + (dir === 'next' ? 1 : -1)), [goPage, page])
-  useSwipePages(paneRef, stageRef, onSwipe)
+  // Pinch to zoom the slide; two-finger scroll pans it while zoomed in (§9.1). Resets on a new page.
+  const zoom = useSlideZoom(paneRef, stageRef, page, bump)
+  useSwipePages(paneRef, stageRef, onSwipe, zoom.isZoomed)
 
   const front = (tid: string) => setZ((cur) => ({ top: cur.top + 1, of: { ...cur.of, [tid]: cur.top + 1 } }))
 
@@ -185,8 +188,13 @@ export default function Workspace({ course, page, thread, onCourseChanged }: {
       </header>
 
       <div className="ws" ref={wsRef} style={grid.ws}>
-        <section className="pane slide-pane" aria-label="Slide" ref={paneRef}>
+        <section className="pane slide-pane" aria-label="Slide" ref={paneRef} onDoubleClick={zoom.reset}>
           <p className="hint"><Icon name="select" />{m.selectHint}</p>
+          <div className="zoom-ctl" role="group" aria-label={m.zoom} onDoubleClick={(e) => e.stopPropagation()}>
+            <button className="btn ghost icon-btn" aria-label={m.zoomOut} title={m.zoomOut} onClick={() => zoom.zoomBy(1 / 1.25)}>−</button>
+            <button className="btn ghost zoom-pct" title={m.zoomFit} onClick={zoom.reset}>{Math.round(zoom.scale * 100)}%</button>
+            <button className="btn ghost icon-btn" aria-label={m.zoomIn} title={m.zoomIn} onClick={() => zoom.zoomBy(1.25)}>+</button>
+          </div>
           {s.loadError ? <p className="err">{s.loadError}</p> : (
             <Stage ref={stageRef} src={api.imageUrl(cid, page)} alt={m.slideAlt(page, pageTitle)}
               width={stageW} threads={s.threads} busy={busy} sel={sel} dragging={dragging}

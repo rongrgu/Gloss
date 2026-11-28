@@ -46,8 +46,10 @@ function mathView(block: boolean) {
   }
 }
 
-// `$x$` inline; `$$x$$` inside a line stays inline but displayed. Not `$5 and $6`: no space after the opening $.
-const INLINE = /^\$(?!\$)(?!\s)((?:\\.|[^\\$\n])+?)\$(?!\d)/
+// `$x$` inline; `$$x$$` inside a line stays inline but displayed. Money is not math (mathText.ts): no space
+// right after the opening $ or right before the closing one, and the closing $ is not followed by a digit,
+// so `$5 and $6` and `$1 over $N$` don't pair up.
+const INLINE = /^\$(?!\$)(?!\s)((?:\\.|[^\\$\n])*?[^\s\\$])\$(?!\d)/
 const INLINE_DISPLAY = /^\$\$(?!\s*\n)((?:\\.|[^\\$])+?)\$\$/
 const BLOCK = /^\$\$[ \t]*\n?([\s\S]+?)\n?[ \t]*\$\$[ \t]*(?:\n+|$)/
 
