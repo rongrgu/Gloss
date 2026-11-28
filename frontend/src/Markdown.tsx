@@ -1,6 +1,7 @@
 import 'katex/dist/katex.min.css'
 import { memo } from 'react'
 import { defaultUrlTransform } from 'react-markdown'
+import { escapeMoney } from './mathText'
 import { glossLink, go } from './route'
 import ReactMarkdown from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
@@ -24,7 +25,7 @@ export const Markdown = memo(function Markdown({ text, className }: { text: stri
   return (
     <div className={'md' + (className ? ' ' + className : '')}>
       <ReactMarkdown remarkPlugins={remark} rehypePlugins={rehype} urlTransform={keepGloss} components={components}>
-        {text}
+        {escapeMoney(text)}
       </ReactMarkdown>
     </div>
   )

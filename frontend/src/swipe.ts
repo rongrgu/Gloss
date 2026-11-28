@@ -39,11 +39,13 @@ export class SwipeTracker {
 
 /** Turn pages with horizontal trackpad swipes over `area`; `follow` (the slide) moves a little with the fingers. */
 export function useSwipePages(area: React.RefObject<HTMLElement | null>, follow: React.RefObject<HTMLElement | null>,
-  onTurn: (dir: 'next' | 'prev') => void) {
+  onTurn: (dir: 'next' | 'prev') => void, zoomed: () => boolean = () => false) {
   // One tracker for the life of the pane: turning the page must not reset it mid-gesture, or the rest of the
   // same swipe (its momentum) would count as a new one and skip a page.
   const turn = useRef(onTurn)
   turn.current = onTurn
+  const isZoomed = useRef(zoomed)
+  isZoomed.current = zoomed
   useEffect(() => {
     const el = area.current
     if (!el) return
@@ -51,7 +53,7 @@ export function useSwipePages(area: React.RefObject<HTMLElement | null>, follow:
     let settle: number | undefined
     const nudge = (px: number, animate: boolean) => {
       const f = follow.current
-      if (!f) return
+      if (!f || isZoomed.current()) return // the transform is the zoom's (zoom.ts); no nudge then
       f.style.transition = animate ? 'transform .18s ease-out' : 'none'
       f.style.transform = px ? `translateX(${px}px)` : ''
     }
