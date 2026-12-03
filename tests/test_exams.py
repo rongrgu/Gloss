@@ -40,7 +40,10 @@ def test_store_add_list_delete(tmp_path):
     assert m["title"] == "midterm" and m["pages"] == 2 and m["filename"] == "midterm.pdf"
     assert "Why divide by sqrt(d)" in st.texts(m["id"])[0]
     assert st.image(m["id"], 2).startswith(b"\x89PNG") and st.source(m["id"])[0].name == "source.pdf"
-    assert [x["id"] for x in st.list()] == [m["id"]]
+    assert [x["id"] for x in st.list()] == [m["id"]] and st.list()[0]["has_text"]
+    scan = st.add("scan.pdf", make_deck(slides=[[""], [""]]))
+    assert next(x for x in st.list() if x["id"] == scan["id"])["has_text"] is False  # images only (§6.3)
+    st.delete(scan["id"])
     for bad in ("../x", "ZZ", ""):
         with pytest.raises(ExamError):
             st.get(bad)

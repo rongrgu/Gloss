@@ -39,25 +39,37 @@ use_profile = true
 # claude_bin = "/usr/local/bin/claude"
 # Path to the codex executable (provider "codex"), if it is not on PATH.
 # codex_bin = "/usr/local/bin/codex"
+# Path to the Qwen Code executable (provider "qwen"), if it is not on PATH.
+# qwen_bin = "/usr/local/bin/qwen"
 
 # --- Which LLM answers (DESIGN.md §6) -------------------------------------------------------
 [llm]
-# Leave `provider` unset and Gloss picks it for you: the installed CLI (claude or codex), or, if both
-# are installed, the one you choose on the home page (you can switch there any time).
+# Leave `provider` unset and Gloss picks it for you: the installed CLI (claude, codex or qwen), or, if more
+# than one is installed, the one you choose on the home page (you can switch there any time).
 # Set it to always use one:
 # claude:        your logged-in Claude Code (`claude`), counted against your Claude plan.
 # codex:         your logged-in OpenAI Codex CLI (`codex`), counted against your ChatGPT / Codex plan.
-#                Not yet tested against a real Codex; see DESIGN.md §6.
+# qwen:          Qwen Code (`qwen`) with the model provider / API key set up in ~/.qwen/settings.json,
+#                billed to that key. Read-only like the others (DESIGN.md §6.3).
 # anthropic_api: the Anthropic API, billed per token to the key in ANTHROPIC_API_KEY
 #                (`pip install 'glossr[anthropic]'`).
 # openai_api:    the OpenAI API, billed per token to the key in OPENAI_API_KEY
 #                (`pip install 'glossr[openai]'`).
-# The API providers can't search the rest of the course or make pre-quizzes (no tools), and they
+# deepseek_api:  DeepSeek, billed to DEEPSEEK_API_KEY        (`pip install 'glossr[openai]'`)
+# qwen_api:      Qwen on Alibaba Model Studio, DASHSCOPE_API_KEY (needs [llm.endpoints.qwen] below)
+# glm_api:       GLM on Z.ai / BigModel, billed to ZAI_API_KEY
+# compat:<name>: any other OpenAI- or Anthropic-compatible endpoint, defined in [llm.endpoints.<name>]
+# The API providers can't search the rest of the course or make quizzes (no tools), and they
 # resend the slide's history with every question (prompt caching keeps the repeated part cheap).
+# API providers are never picked automatically; once their key is set (and the endpoint is complete) the
+# home page offers them under "Switch to …".
 # API keys are read from the environment only: never put them in this file.
 # provider = "claude"
 # codex only: "login" uses the CLI's own login (default); "api_key" lets codex bill CODEX_API_KEY.
 # codex_auth = "login"
+# Can the model see images? Default: guessed from the model name. When it can't, Gloss sends the slides'
+# extracted text instead (formulas and figures drawn as images are lost) and says so on the slide page.
+# images = true
 
 # Optional: a model per use. Empty means `model` above (or the provider's default).
 [llm.models]
@@ -65,4 +77,33 @@ outline = ""   # mind map and transcript alignment
 explain = ""   # slide explanations
 qa = ""        # questions and follow-ups
 digest = ""    # lecture summaries and study-profile updates (older name: digest_model)
-quiz = ""      # pre-quiz generation and checking (older name: quiz_model)
+quiz = ""      # quiz generation and checking (older name: quiz_model)
+
+# --- Compatible endpoints (DESIGN.md §6.3) ----------------------------------------------------------------
+# Presets exist for deepseek, qwen and glm; a table here overrides any field, or defines a new endpoint
+# (provider = "compat:<name>"). Fields: protocol (openai_chat | openai_responses | anthropic), base_url,
+# key_env (the environment variable holding the key: the key is sent only to this base_url), model,
+# supports_images (true / false; default: by model name), structured_output (true only if the endpoint
+# really enforces a JSON schema; default false: Gloss asks for JSON in the prompt and checks it),
+# max_output_tokens. Claude aliases in `model` / [llm.models] ("sonnet"…) are ignored for these.
+
+# [llm.endpoints.deepseek]      # preset: openai_chat, https://api.deepseek.com, DEEPSEEK_API_KEY
+# model = "deepseek-flash"      # the only DeepSeek model that takes images; e.g. "deepseek-v4-pro" can't
+
+# [llm.endpoints.qwen]          # base_url and model are required: they depend on your region and account
+# base_url = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"   # international
+# base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"        # Beijing
+# (the Responses protocol uses https://{WorkspaceId}.<region>.maas.aliyuncs.com/compatible-mode/v1)
+# model = "qwen3-vl-plus"       # a VL / Omni model can see the slides; coder models can't
+
+# [llm.endpoints.glm]           # preset: Z.ai, ZAI_API_KEY, glm-5v-turbo (a vision model)
+# base_url = "https://open.bigmodel.cn/api/paas/v4"   # China (BigModel): a separate account and key
+# The GLM Coding Plan has its own endpoint (…/api/coding/paas/v4) and its keys only work there; Gloss isn't a
+# coding tool, so check the plan's terms before pointing Gloss at it.
+
+# [llm.endpoints.local]         # e.g. a local vLLM / Ollama: provider = "compat:local"
+# protocol = "openai_chat"
+# base_url = "http://127.0.0.1:11434/v1"
+# key_env = "LOCAL_LLM_KEY"
+# model = "qwen3-vl:8b"
+# supports_images = true

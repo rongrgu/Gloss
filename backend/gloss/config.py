@@ -62,18 +62,23 @@ PURPOSES = ("outline", "explain", "qa", "digest", "quiz", "cheatsheet")  # outli
 
 @dataclass
 class Config:
-    # claude | codex (your own CLI login and plan) | anthropic_api | openai_api (billed to the API key in
-    # ANTHROPIC_API_KEY / OPENAI_API_KEY). "claude_cli" is the old name for "claude". Also `[llm] provider`.
+    # claude | codex | qwen (your own CLI and its login / key) | anthropic_api | openai_api (billed to the API key
+    # in ANTHROPIC_API_KEY / OPENAI_API_KEY) | deepseek_api | qwen_api | glm_api | compat:<name> (compatible
+    # endpoints, §6.3). "claude_cli" is the old name for "claude". Also `[llm] provider`.
     provider: str | None = None  # None: detect the installed CLI (and ask when both are there), §6.2
     model: str = "sonnet"  # the default for every use; Claude aliases are ignored by codex / openai_api
     models: dict[str, str] = field(default_factory=dict)  # `[llm.models]`: outline / explain / qa / digest / quiz
     codex_auth: str = "login"  # codex: "login" (the CLI's saved login) | "api_key" (keep CODEX_API_KEY in the env)
+    # `[llm.endpoints.<name>]`: compatible endpoints (DeepSeek / Qwen / GLM presets, or your own), DESIGN.md §6.3
+    endpoints: dict[str, dict] = field(default_factory=dict)
+    images: bool | None = None  # `[llm] images`: force "the model can / can't see images"; None = by model name
     concurrency: int = 2  # global cap on simultaneous LLM calls
     language: str | None = None  # explanation / answer language; None follows the interface language (§9.3)
     workspace: Path = field(default_factory=default_workspace)
     library: Path = field(default_factory=lambda: Path.home() / "Gloss")  # where new .gloss files go
     claude_bin: str | None = None  # default: found on PATH
     codex_bin: str | None = None  # provider "codex": the codex executable; default: found on PATH
+    qwen_bin: str | None = None  # provider "qwen": the Qwen Code executable; default: found on PATH
     timeout: float = 600  # seconds per call
     qa_retrieval: bool = True  # answers may search the whole course (Grep/Read in the course folder)
     quiz_model: str | None = None  # model for pre-quiz generation (§13.5); None = `model`
@@ -89,11 +94,23 @@ class Config:
         data = tomllib.loads(path.read_text())
         llm = data.pop("llm", None)  # [llm] provider / codex_auth, [llm.models] per use (DESIGN.md §6)
         if llm is not None:
-            if not isinstance(llm, dict) or set(llm) - {"provider", "models", "codex_auth"}:
-                raise ValueError(f"unknown keys in [llm] of {path}: {sorted(set(llm) - {'provider', 'models', 'codex_auth'})}")
+            allowed = {"provider", "models", "codex_auth", "endpoints", "images"}
+            if not isinstance(llm, dict) or set(llm) - allowed:
+                raise ValueError(f"unknown keys in [llm] of {path}: {sorted(set(llm) - allowed)}")
             for k in ("provider", "codex_auth"):
                 if llm.get(k):
                     data[k] = llm[k]
+            if "images" in llm:
+                if not isinstance(llm["images"], bool):
+                    raise ValueError(f"[llm] images in {path} must be true or false")
+                data["images"] = llm["images"]
+            endpoints = llm.get("endpoints") or {}
+            if not isinstance(endpoints, dict) or not all(isinstance(v, dict) for v in endpoints.values()):
+                raise ValueError(f"[llm.endpoints] in {path} must be tables like [llm.endpoints.deepseek]")
+            from .providers.endpoints import resolve
+            for name in endpoints:
+                resolve(name, endpoints)  # unknown keys / protocols fail at startup, not at the first call
+            data["endpoints"] = endpoints
             models = llm.get("models") or {}
             bad = set(models) - set(PURPOSES)
             if bad:

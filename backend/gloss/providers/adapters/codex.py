@@ -50,6 +50,7 @@ class CodexAdapter:
     def env(self) -> dict[str, str]:
         """Default: the CLI's own saved login. An API key in the environment would switch billing silently."""
         env = dict(os.environ)
+        env.pop("OPENAI_BASE_URL", None)  # set for some other tool, it would send Codex's requests elsewhere (§6.3)
         if not self.use_api_key:
             env.pop("OPENAI_API_KEY", None)
             env.pop("CODEX_API_KEY", None)

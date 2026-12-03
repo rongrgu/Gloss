@@ -467,10 +467,11 @@ class Tutor:
         Providers that only send whole messages (text_final) show up as one delta per message.
         `parts` (context.py) replaces `prompt` + `images` with the structured, cache-friendly form.
         """
-        if parts is not None:
-            prompt, images = context.flatten(parts)
-        else:
+        if parts is None:
             parts = context.text_only(prompt, images)
+        if not getattr(getattr(self.provider, "caps", None), "supports_images", True):
+            parts = context.without_images(parts)
+        prompt, images = context.flatten(parts)
         enforced = json_schema is not None and getattr(getattr(self.provider, "caps", None), "supports_output_schema", True)
         if json_schema is not None and not enforced:
             # The provider can't enforce a schema: ask for it in the prompt and parse the answer. The callers'

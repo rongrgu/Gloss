@@ -14,6 +14,7 @@ from typing import IO, Any
 from .course_tools import TOOLS, Scope, ToolError, call
 
 SERVER_NAME = "gloss"
+READ_ONLY = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 
 
 def handle(scope: Scope, req: dict[str, Any]) -> dict[str, Any] | None:
@@ -25,7 +26,9 @@ def handle(scope: Scope, req: dict[str, Any]) -> dict[str, Any] | None:
             "protocolVersion": (req.get("params") or {}).get("protocolVersion", "2025-06-18"),
             "capabilities": {"tools": {}}, "serverInfo": {"name": SERVER_NAME, "version": "1"}}
     elif method == "tools/list":
-        result = {"tools": TOOLS}
+        # Every course tool only reads. The annotation lets CLIs that gate tools by kind (qwen's plan mode,
+        # DESIGN.md §6.3) run them; Claude ignores it.
+        result = {"tools": [{**t, "annotations": READ_ONLY} for t in TOOLS]}
     elif method == "tools/call":
         params = req.get("params") or {}
         try:

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import dataclasses
 import json
 import os
 from collections.abc import AsyncIterator
@@ -39,6 +40,7 @@ FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1", "
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 MAX_BREAKPOINTS = 4  # cache_control markers per request, the system prompt's included
 MAX_TOKENS = 64000  # streaming, so a large cap doesn't risk HTTP timeouts
+OFFICIAL_BASE_URL = "https://api.anthropic.com"
 MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 
 
@@ -70,17 +72,29 @@ class AnthropicAPIProvider:
                         streams_text_deltas=True, supports_tools=False, supports_sessions=False)
     supports_tools = False  # no Read/Grep: whole-course retrieval is unavailable
 
-    def __init__(self, model: str, api_key: str | None = None, timeout: float = 600, client: Any = None):
-        self.model = resolve_model(model)
+    def __init__(self, model: str | None, api_key: str | None = None, timeout: float = 600, client: Any = None, *,
+                 base_url: str = OFFICIAL_BASE_URL, key_env: str = "ANTHROPIC_API_KEY", compat: bool = False,
+                 name: str = "anthropic_api", label: str = "Anthropic API", supports_images: bool = True,
+                 supports_output_schema: bool = True):
+        """`compat`: another company's Anthropic-compatible endpoint (DESIGN.md §6.3). Only core fields are sent
+        (no refusal fallbacks, no cache_control; structured output only if the endpoint says it enforces it),
+        and the model name is used as given (no Claude aliases)."""
+        self.compat = compat
+        self.name, self.label, self.key_env = name, label, key_env
+        self.model = (model or "").strip() if compat else resolve_model(model or "sonnet")
+        self.caps = dataclasses.replace(self.caps, supports_images=supports_images,
+                                        supports_output_schema=supports_output_schema or not compat)
         if client is None:
             try:
                 import anthropic
             except ImportError as e:
                 raise ProviderError("the API provider needs the anthropic SDK: pip install 'glossr[api]'") from e
-            key = api_key or os.environ.get("ANTHROPIC_API_KEY")
+            key = api_key or os.environ.get(key_env)
             if not key:
-                raise ProviderError("provider = \"anthropic_api\" needs ANTHROPIC_API_KEY to be set")
-            client = anthropic.AsyncAnthropic(api_key=key, timeout=timeout)
+                raise ProviderError(f'provider = "{name}" needs {key_env} to be set', ErrorKind.NOT_LOGGED_IN)
+            # base_url is always explicit: the SDK would otherwise follow ANTHROPIC_BASE_URL, which people set
+            # for other tools, and send this key there (§6.3).
+            client = anthropic.AsyncAnthropic(api_key=key, base_url=base_url, timeout=timeout)
         self.client = client
 
     def build_request(self, parts: list[Part], system: str | None, json_schema: dict | None) -> dict[str, Any]:
@@ -99,7 +113,7 @@ class AnthropicAPIProvider:
                     "type": "base64", "media_type": media, "data": base64.standard_b64encode(p.read_bytes()).decode()}}
             else:
                 block = {"type": "text", "text": part.text or ""}
-            if part.cache:
+            if part.cache and not self.compat:
                 block["cache_control"] = {"type": "ephemeral"}
             content.append(block)
         marked = [b for b in content if "cache_control" in b]
@@ -108,10 +122,11 @@ class AnthropicAPIProvider:
         req: dict[str, Any] = {"model": self.model, "max_tokens": MAX_TOKENS,
                                "messages": [{"role": "user", "content": content}]}
         if system:
-            req["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+            req["system"] = ([{"type": "text", "text": system}] if self.compat
+                             else [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}])
         if json_schema is not None:
             req["output_config"] = {"format": {"type": "json_schema", "schema": strict_schema(json_schema)}}
-        if self.model in FALLBACK_MODELS:
+        if self.model in FALLBACK_MODELS and not self.compat:
             req["betas"] = [FALLBACK_BETA]
             req["fallbacks"] = "default"
         return req
@@ -129,7 +144,7 @@ class AnthropicAPIProvider:
             yield Event("error", text=str(e), error_kind=e.kind)
             return
         if req.model:
-            body["model"] = resolve_model(req.model)
+            body["model"] = req.model.strip() if self.compat else resolve_model(req.model)
         messages = self.client.beta.messages if "betas" in body else self.client.messages
         import anthropic
 
@@ -149,7 +164,7 @@ class AnthropicAPIProvider:
                         yield Event("text_delta", text=event.delta.text)
                 final = await stream.get_final_message()
         except anthropic.AuthenticationError:
-            yield fail("invalid API key (401): check ANTHROPIC_API_KEY", ErrorKind.NOT_LOGGED_IN)
+            yield fail(f"invalid API key (401): check {self.key_env}", ErrorKind.NOT_LOGGED_IN)
             return
         except anthropic.PermissionDeniedError as e:
             yield fail(f"API key not permitted (403): {e.message}", ErrorKind.NOT_LOGGED_IN)
@@ -158,13 +173,15 @@ class AnthropicAPIProvider:
             yield fail("rate limited by the API (429); try again shortly", ErrorKind.QUOTA_EXCEEDED)
             return
         except anthropic.APIStatusError as e:
-            if e.status_code == 529 or e.status_code >= 500:
-                yield fail(f"Anthropic API temporarily unavailable ({e.status_code}); try again shortly")
+            if e.status_code == 402:
+                yield fail(f"{self.label}: the account is out of credit (402)", ErrorKind.QUOTA_EXCEEDED)
+            elif e.status_code == 529 or e.status_code >= 500:
+                yield fail(f"{self.label} temporarily unavailable ({e.status_code}); try again shortly")
             else:
                 yield fail(f"API error ({e.status_code}): {e.message}")
             return
         except anthropic.APIConnectionError:
-            yield fail("cannot reach the Anthropic API; check your network")
+            yield fail(f"cannot reach the {self.label}; check your network")
             return
 
         if final.stop_reason == "refusal":

@@ -3,7 +3,9 @@
     LLMProvider (what tutor / quiz / digest call)
     ├── CLIProvider + CLIAdapter   -> claude -p / codex exec      (cli_runner.py, adapters/)
     ├── AnthropicAPIProvider       -> anthropic SDK, Messages API (anthropic_api.py)
-    └── OpenAIAPIProvider          -> openai SDK, Responses API   (openai_api.py)
+    ├── OpenAIAPIProvider          -> openai SDK, Responses API   (openai_api.py)
+    └── ChatCompletionsProvider    -> openai SDK, Chat Completions (openai_chat.py)
+        (the last three also serve compatible endpoints: DeepSeek, Qwen, GLM…, endpoints.py, §6.3)
 
 A provider turns one `RunRequest` into a stream of `Event`s. Failures are `error` events with an
 `ErrorKind`; `Tutor` turns them into `ProviderError` / `SessionNotFound` for the job.
@@ -88,6 +90,9 @@ class Capabilities:
     streams_text_deltas: bool  # token-level deltas; else whole messages (text_final) only
     supports_tools: bool = True  # can read the course folder / use course tools; False for API providers
     supports_sessions: bool = True  # can resume a conversation; False: every call rebuilds the context
+    # the model can see images. False: slide images are left out and the model gets the page's extracted text
+    # only (Tutor._stream, DESIGN.md §6.3); the slide view says so.
+    supports_images: bool = True
 
 
 class ProviderError(Exception):
@@ -104,7 +109,7 @@ class SessionNotFound(ProviderError):
 
 
 class LLMProvider(Protocol):
-    name: str  # "claude" | "codex" | "anthropic_api" | "openai_api"; stored with page sessions
+    name: str  # "claude" | "codex" | "qwen" | "anthropic_api" | "openai_api" | "deepseek_api" | …; stored with page sessions
     caps: Capabilities
 
     def run(self, req: RunRequest) -> AsyncIterator[Event]:

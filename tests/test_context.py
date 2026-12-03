@@ -77,3 +77,14 @@ def test_one_off_calls_have_parts_too(setup):  # noqa: F811
 
 def test_part_is_hashable_and_frozen():
     assert hash(Part(text="x")) == hash(Part(text="x"))
+
+
+def test_without_images_replaces_each_run_of_images_with_one_note(tmp_path):
+    from gloss.providers.context import NO_IMAGE, Part, qa_session, without_images
+    parts = qa_session(tmp_path / "page-3.png", "opening", None, "question", [tmp_path / "crop.png"])
+    out = without_images(parts)
+    assert all(p.image is None for p in out)
+    assert [p.text for p in out] == [NO_IMAGE, "opening", "question", NO_IMAGE]
+    assert [p.cache for p in out] == [p.cache for p in parts]  # breakpoints unchanged
+    two = without_images([Part(image=tmp_path / "a.png"), Part(image=tmp_path / "b.png", cache=True), Part(text="x")])
+    assert [(p.text, p.cache) for p in two] == [(NO_IMAGE, True), ("x", False)]

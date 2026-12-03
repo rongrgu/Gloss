@@ -110,6 +110,11 @@ function QuizDialog({ listing, onClose, onStart }: {
   const [mode, setMode] = useState<QuizMode>('new')
   const [exams, setExams] = useState<PastExam[]>([]) // Materials › Practice Exam / Quiz, here and in subfolders
   const [exam, setExam] = useState('')
+  const [blind, setBlind] = useState<string | null>(null) // the AI's name if it can't see images (§6.3)
+  useEffect(() => {
+    api.prefs().then((p) => setBlind(p.sees_images === false && p.provider ? (p.labels?.[p.provider] ?? p.provider) : null))
+      .catch(() => {})
+  }, [])
   useEffect(() => {
     api.exams(listing.path).then((r) => { setExams(r.exams); setExam((x) => x || r.exams[0]?.id || '') }).catch(() => {})
   }, [listing.path])
@@ -160,6 +165,9 @@ function QuizDialog({ listing, onClose, onStart }: {
               {exams.map((e) => <option key={e.id} value={e.id}>{e.title} · {t.examMeta(e.pages)}</option>)}
             </select>
           </label>
+        )}
+        {replicate && blind && exams.find((e) => e.id === exam)?.has_text === false && (
+          <p className="tip no-images" role="note">{t.scanNeedsImages(blind)}</p>
         )}
         {!replicate && <>
         <label className="field">

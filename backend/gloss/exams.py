@@ -112,9 +112,13 @@ class Exams:
         out = []
         for d in self.root.iterdir():
             try:
-                out.append(json.loads((d / "meta.json").read_text(encoding="utf-8")))
+                meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+                texts = json.loads((d / "text.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue  # half-written or foreign
+            # A scan (page images only) can't be replicated by a model that can't see images (DESIGN.md §6.3)
+            meta["has_text"] = sum(len(t.strip()) for t in texts) >= 40
+            out.append(meta)
         return sorted(out, key=lambda m: m.get("created_at", ""))
 
     def get(self, eid: str) -> dict[str, Any]:

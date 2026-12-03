@@ -27,6 +27,7 @@ export default function Workspace({ course, page, thread, onCourseChanged }: {
 }) {
   const cid = course.id
   const m = useT()
+  const blind = useBlindModel()
   const pageCount = course.slide_count
   const valid = page >= 1 && page <= pageCount
   useEffect(() => {
@@ -226,6 +227,7 @@ export default function Workspace({ course, page, thread, onCourseChanged }: {
             </div>
             <div className="pbody">
               {showSpan && s.slide?.transcript_span && <div className="span">{s.slide.transcript_span}</div>}
+              {blind && <p className="tip no-images" role="note">{m.noImagesHint(blind)}</p>}
               <div className="explain-body" ref={explainBody} onMouseUp={onExplainMouseUp}>
                 <ExplainBody st={s.explain} onGenerate={() => s.generate()} />
               </div>
@@ -392,4 +394,17 @@ function useNote(cid: string, page: number, initial: string | undefined) {
   }, [page, flush])
 
   return { value, status, set }
+}
+
+/** The AI's name when it can't see images (DESIGN.md §6.3), else null. Asked when the lecture opens (the AI may
+ *  have been switched on the home page since). */
+function useBlindModel(): string | null {
+  const [name, setName] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    api.prefs().then((p) => live && setName(p.sees_images === false && p.provider
+      ? (p.labels?.[p.provider] ?? p.provider) : null)).catch(() => {})
+    return () => { live = false }
+  }, [])
+  return name
 }

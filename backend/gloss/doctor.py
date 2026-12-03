@@ -12,6 +12,7 @@ from pathlib import Path
 from .config import Config, config_path
 from .providers.adapters.codex import find_codex
 from .providers.claude_cli import clean_env, find_claude
+from .providers.endpoints import endpoint_name
 from .providers.factory import provider_name
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -129,6 +130,61 @@ def codex_checks(cfg: Config, live: bool) -> list[Check]:
     return checks
 
 
+def qwen_checks(cfg: Config, live: bool) -> list[Check]:
+    """Qwen Code (DESIGN.md §6.3). There is no `qwen auth status`; `--live` sends a tiny request instead."""
+    from .providers.adapters.qwen import QwenAdapter, auth_configured, find_qwen, qwen_settings, settings_model
+    qwen = cfg.qwen_bin or find_qwen()
+    if not qwen:
+        return [Check("fail", "qwen", "not found on PATH. Install Qwen Code (npm install -g @qwen-code/qwen-code) "
+                                      "and set up a model provider / API key in ~/.qwen/settings.json.")]
+    try:
+        ver = subprocess.run([qwen, "--version"], capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        ver = f"(could not run: {e})"
+    checks = [Check("ok", "qwen", f"{qwen}  {ver}")]
+    settings = qwen_settings()
+    checks.append(Check("ok", "auth", "configured (~/.qwen/settings.json or environment); calls are billed to that key")
+                  if auth_configured(settings) else
+                  Check("fail", "auth", "no model provider or API key set up for Qwen Code (Qwen OAuth's free tier "
+                                        "ended 2026-04-15). Configure ~/.qwen/settings.json, then `gloss doctor --live`."))
+    model = (cfg.model if cfg.model.lower() not in ("haiku", "sonnet", "opus", "fable") else None) or settings_model(settings)
+    sees = QwenAdapter(cfg.qwen_bin).caps.supports_images if cfg.images is None else cfg.images
+    checks.append(Check("ok" if sees else "warn", "images",
+                        f"model {model or '(qwen default)'} " + ("can see slide images" if sees else
+                        "can't see images: Gloss sends the slides' extracted text only (formulas and figures drawn "
+                        "as images are lost). Set [llm] images = true if it can.")))
+    checks.append(Check("ok", "read-only", "plan mode + excluded tools + safe mode: no writes, no shell, no web, "
+                                           "no reading outside the course folder (verified on qwen 0.28.0)"))
+    if live:
+        checks.append(provider_live_test(cfg))
+    return checks
+
+
+def endpoint_checks(cfg: Config, name: str, live: bool) -> list[Check]:
+    """DeepSeek / Qwen / GLM APIs and other compatible endpoints (DESIGN.md §6.3)."""
+    from .providers.endpoints import endpoint_name, image_capable, resolve
+    try:
+        ep = resolve(endpoint_name(name) or "", cfg.endpoints)
+    except ValueError as e:
+        return [Check("fail", "endpoint", str(e))]
+    checks = [sdk_check("openai" if ep.protocol != "anthropic" else "anthropic",
+                        "openai" if ep.protocol != "anthropic" else "api")]
+    missing = ep.missing()
+    checks.append(Check("fail", "endpoint", f"[llm.endpoints.{ep.name}] needs {', '.join(missing)} in config.toml")
+                  if missing else Check("ok", "endpoint", f"{ep.protocol} at {ep.base_url}"))
+    checks.append(key_check(ep.key_env, name) if ep.key_env else Check("fail", "API key", "no key_env set"))
+    model = (cfg.model if cfg.model.lower() not in ("haiku", "sonnet", "opus", "fable") else None) or ep.model
+    sees = cfg.images if cfg.images is not None else (
+        ep.supports_images if ep.supports_images is not None else image_capable(ep.name, model))
+    checks.append(Check("ok" if sees else "warn", "images", f"model {model or '(not set)'} " + (
+        "can see slide images" if sees else "can't see images: Gloss sends the slides' extracted text only")))
+    checks.append(Check("ok", "structured output", "enforced by the endpoint" if ep.structured_output else
+                        "asked for in the prompt and checked by Gloss (not enforced by this endpoint)"))
+    if live and not missing:
+        checks.append(provider_live_test(cfg))
+    return checks
+
+
 def cli_checks(cfg: Config, live: bool) -> list[Check]:
     claude = cfg.claude_bin or find_claude()
     if not claude:
@@ -177,28 +233,35 @@ def run_checks(cfg: Config | None = None, live: bool = False) -> list[Check]:
         checks.append(Check("warn", "ANTHROPIC_API_KEY",
                             "is set in your shell. Gloss removes it when calling claude so your subscription is used, "
                             "but other tools you run will bill that API key."))
+    for var in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"):  # only whether it is set, never the value (§6.3)
+        if os.environ.get(var):
+            checks.append(Check("warn", var, "is set in your shell (often to run Claude Code on DeepSeek / Qwen "
+                                             "models). Gloss removes it when calling claude, so Gloss's Claude is "
+                                             "really Claude; other tools you run still follow it."))
 
     name = provider_name(cfg)
     if name is None:  # not set in config.toml: detect the installed CLI (§6.2)
         from .config import app_dir
         from .i18n import Prefs
-        from .providers.factory import LABELS, choose_provider
+        from .providers.factory import LABELS, choose_provider, join_names, label
         ch = choose_provider(cfg, Prefs(app_dir() / "prefs.json").provider)
         name = ch.name
         if ch.source == "none":
-            checks.append(Check("fail", "AI", "neither Claude Code (`claude`) nor Codex (`codex`) is installed. "
-                                              "Install one (https://claude.com/claude-code or the OpenAI Codex CLI) "
-                                              "and log in, or set a provider in config.toml."))
+            checks.append(Check("fail", "AI", "none of Claude Code (`claude`), Codex (`codex`) or Qwen Code (`qwen`) "
+                                              "is installed. Install one and log in / set up its key, or set a "
+                                              "provider in config.toml."))
         elif ch.source == "pending":
-            checks.append(Check("ok", "AI", "both Claude Code and Codex are installed: choose one on Gloss's home page "
-                                            "(Claude Code until you do)"))
+            names = join_names([LABELS[n] for n in ch.available])
+            checks.append(Check("ok", "AI", f"{names} are installed: choose one on Gloss's home page "
+                                            f"({LABELS[ch.available[0]]} until you do)"))
         else:
             why = {"choice": "your choice in the app", "auto": "the only one installed"}[ch.source]
-            checks.append(Check("ok", "AI", f"{LABELS[name]} ({why})"))
+            checks.append(Check("ok", "AI", f"{label(name)} ({why})"))
         if name is None:
             name = "none"
     if name != "claude":
-        checks = [c for c in checks if c.name != "ANTHROPIC_API_KEY"]  # only matters for the claude CLI
+        # only matter for the claude CLI
+        checks = [c for c in checks if c.name not in ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")]
     if name == "anthropic_api":
         checks += api_checks() + ([provider_live_test(cfg)] if live else [])
     elif name == "openai_api":
@@ -206,6 +269,10 @@ def run_checks(cfg: Config | None = None, live: bool = False) -> list[Check]:
         checks += [provider_live_test(cfg)] if live else []
     elif name == "codex":
         checks += codex_checks(cfg, live)
+    elif name == "qwen":
+        checks += qwen_checks(cfg, live)
+    elif name and name != "none" and endpoint_name(name):
+        checks += endpoint_checks(cfg, name, live)
     elif name == "claude":
         checks += cli_checks(cfg, live)
 

@@ -2,7 +2,8 @@
 
 from .claude import ClaudeAdapter
 from .codex import CodexAdapter
+from .qwen import QwenAdapter
 
-ADAPTERS = {"claude": ClaudeAdapter, "codex": CodexAdapter}
+ADAPTERS = {"claude": ClaudeAdapter, "codex": CodexAdapter, "qwen": QwenAdapter}
 
-__all__ = ["ADAPTERS", "ClaudeAdapter", "CodexAdapter"]
+__all__ = ["ADAPTERS", "ClaudeAdapter", "CodexAdapter", "QwenAdapter"]

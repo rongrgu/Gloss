@@ -359,3 +359,25 @@ def test_sessionless_provider_stores_no_session(setup):
     asyncio.run(go())
     assert course.get_session(2) is None
     assert api.calls[1].session.new and "之前的问答记录" in api.calls[1].prompt
+
+
+def test_provider_without_images_gets_text_instead(setup):
+    """A model that can't see images (§6.3): no image paths, a note in their place, the page text still there."""
+    from gloss.providers import Capabilities
+    from gloss.providers.context import NO_IMAGE
+    blind = FakeProvider(reply="A", name="deepseek_api")
+    blind.caps = Capabilities(True, True, True, True, supports_tools=False, supports_sessions=False,
+                              supports_images=False)
+    course, ws = setup
+
+    async def go():
+        tutor = Tutor(blind, JobManager(2), ws)
+        await finish(tutor.explain(course, 2))
+        _, _, j = tutor.ask(course, 2, (0, 0, 1, 1), "q1")
+        await finish(j)
+
+    asyncio.run(go())
+    for call in blind.calls:
+        assert call.images == [] and NO_IMAGE in call.prompt
+    assert course.get_slide(2).text.split("\n")[0] in blind.calls[0].prompt
+    assert "选区覆盖的文字" in blind.calls[1].prompt

@@ -36,9 +36,13 @@ from .jobs import JobManager
 from .quiz import TYPES, QuizMaker, QuizStore, all_quizzes
 from .digest import Digester, digest_dict
 from .profile import STATUSES as WP_STATUSES, ProfileError, ProfileStore, Profiler, on_mark, on_quiz_answer
-from .providers import LLMProvider
+from .providers import LLMProvider, ProviderError
 from .providers.claude_cli import find_claude
-from .providers.factory import Choice, choose_provider, make_provider
+from .providers.adapters.qwen import auth_configured as qwen_auth_configured
+from .providers.endpoints import endpoint_name
+from .providers.endpoints import resolve as resolve_endpoint
+from .providers.factory import Choice, choose_provider, configured_apis, make_provider, make_provider_or_broken
+from .providers.factory import label as provider_label
 from .providers.adapters.codex import find_codex
 from . import __version__
 from .store import Course, Message, Thread
@@ -174,7 +178,7 @@ class NoteBody(BaseModel):
 
 class PrefsBody(BaseModel):
     ui_language: str | None = None
-    provider: str | None = None  # claude | codex: when both are installed (§6.2)
+    provider: str | None = None  # an installed CLI or a configured API (§6.2)
 
 
 class MkdirBody(BaseModel):
@@ -305,7 +309,7 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
     # Which LLM: config.toml if it says, else the installed CLI, or the user's pick when both are (§6.2).
     choice = choose_provider(config, prefs.provider)
     if provider is None:
-        provider = make_provider(config, choice.name)
+        provider = make_provider_or_broken(config, choice.name)
     else:  # tests pass their own provider
         choice = Choice(provider.name, "config", choice.available)
     jobs = JobManager(config.concurrency)
@@ -373,8 +377,16 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
         elif name == "codex":
             exe = config.codex_bin or find_codex()
             value = codex_logged_in(exe) if exe else False
+        elif name == "qwen":  # no `qwen auth status`: is some key / auth configured?
+            value = qwen_auth_configured()
         elif name in ("anthropic_api", "openai_api"):
             value = bool(os.environ.get("ANTHROPIC_API_KEY" if name == "anthropic_api" else "OPENAI_API_KEY"))
+        elif endpoint_name(name):
+            try:
+                ep = resolve_endpoint(endpoint_name(name), config.endpoints)
+                value = bool(ep.key()) and not ep.missing()
+            except ValueError:
+                value = False
         else:
             value = None
         auth_cache[name] = (time.monotonic(), value)
@@ -382,9 +394,16 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
 
     def provider_info() -> dict[str, Any]:
         name = tutor.provider.name
+        apis = configured_apis(config) if choice.source != "config" else []
+        caps = getattr(tutor.provider, "caps", None)
         return {"provider": None if name == "none" else name, "provider_source": choice.source,
                 "available": choice.available, "needs_choice": choice.needs_choice,
-                "logged_in": logged_in(name) if name != "none" else False}
+                "logged_in": logged_in(name) if name != "none" else False,
+                # endpoint providers ready to switch to (key set, config complete); never picked automatically
+                "apis": apis,
+                "labels": {n: provider_label(n) for n in {*choice.available, *apis, name} if n != "none"},
+                # False: the model gets the slides' extracted text only (§6.3); the slide view says so
+                "sees_images": getattr(caps, "supports_images", True)}
 
     @app.get("/api/health")
     def health():
@@ -415,12 +434,16 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
             if choice.source == "config":
                 raise HTTPException(409, "the provider is set in config.toml")
             choice = choose_provider(config)  # re-detect: something may have been installed since startup
-            if body.provider not in choice.available:
-                raise HTTPException(422, f"{body.provider} is not installed (found: {', '.join(choice.available) or 'none'})")
+            if body.provider not in choice.available and body.provider not in configured_apis(config):
+                raise HTTPException(422, f"{body.provider} is not installed or configured "
+                                         f"(found: {', '.join(choice.available + configured_apis(config)) or 'none'})")
             prefs.set_provider(body.provider)
             choice = choose_provider(config, body.provider)
             if tutor.provider.name != body.provider:
-                tutor.set_provider(make_provider(config, body.provider))
+                try:
+                    tutor.set_provider(make_provider(config, body.provider))
+                except ProviderError as e:  # e.g. the SDK an API needs isn't installed
+                    raise HTTPException(422, str(e)) from e
         return prefs_dict()
 
     @app.get("/api/recent")
