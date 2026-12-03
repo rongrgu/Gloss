@@ -334,13 +334,16 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
   )
 }
 
-const LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', anthropic_api: 'Anthropic API',
-  openai_api: 'OpenAI API' }
-const SHORT: Record<string, string> = { claude: 'Claude', codex: 'Codex', anthropic_api: 'Anthropic API',
-  openai_api: 'OpenAI API' }
+const LABEL: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', qwen: 'Qwen Code',
+  anthropic_api: 'Anthropic API', openai_api: 'OpenAI API', deepseek_api: 'DeepSeek API', qwen_api: 'Qwen API',
+  glm_api: 'GLM API' }
+const SHORT: Record<string, string> = { claude: 'Claude', codex: 'Codex', qwen: 'Qwen Code' }
 
-/** The AI in use, small, after the "Gloss" title. With both CLIs installed (and no config pin) it opens a
- *  one-item menu to switch, so a stray click doesn't change the provider. */
+const labelOf = (info: ProviderInfo, name: string) => info.labels?.[name] ?? LABEL[name] ?? name.replace(/^compat:/, '')
+const shortOf = (info: ProviderInfo, name: string) => SHORT[name] ?? labelOf(info, name)
+
+/** The AI in use, small, after the "Gloss" title. When another installed CLI or a configured API could be used
+ *  (and config.toml doesn't pin one), it opens a menu to switch, so a stray click doesn't change the provider. */
 function AiBadge({ info, onChange }: { info: ProviderInfo; onChange: (p: ProviderInfo) => void }) {
   const t = useT()
   const [open, setOpen] = useState(false)
@@ -356,26 +359,29 @@ function AiBadge({ info, onChange }: { info: ProviderInfo; onChange: (p: Provide
   }, [open])
   const name = info.provider
   if (!name || info.needs_choice) return null
-  const other = info.provider_source !== 'config' ? info.available.find((n) => n !== name) : undefined
-  const label = SHORT[name] ?? name
-  if (!other) return <span className="ai-badge" title={t.usingAi(LABEL[name] ?? name)}>{label}</span>
+  const others = info.provider_source !== 'config'
+    ? [...info.available, ...(info.apis ?? [])].filter((n) => n !== name) : []
+  const label = shortOf(info, name)
+  if (!others.length) return <span className="ai-badge" title={t.usingAi(labelOf(info, name))}>{label}</span>
   return (
     <span className="menu ai-menu" ref={ref}>
-      <button className="ai-badge switchable" aria-expanded={open} title={t.usingAi(LABEL[name] ?? name)}
+      <button className="ai-badge switchable" aria-expanded={open} title={t.usingAi(labelOf(info, name))}
         onClick={() => setOpen((o) => !o)}>{label}<Icon name="chev" /></button>
       {open && (
         <div className="menu-pop list" role="menu">
-          <button role="menuitem" className="btn ghost" onClick={async () => {
-            setOpen(false)
-            try { onChange(await api.setProvider(other)) } catch { /* the bar below shows provider problems */ }
-          }}>{t.switchAi(LABEL[other])}</button>
+          {others.map((other) => (
+            <button key={other} role="menuitem" className="btn ghost" onClick={async () => {
+              setOpen(false)
+              try { onChange(await api.setProvider(other)) } catch { /* the bar below shows provider problems */ }
+            }}>{t.switchAi(labelOf(info, other))}</button>
+          ))}
         </div>
       )}
     </span>
   )
 }
 
-/** Which AI answers (§6.2): pick one when both CLIs are installed, say so when none is, warn if not logged in. */
+/** Which AI answers (§6.2): pick one when several CLIs are installed, say so when none is, warn if not logged in. */
 function ProviderBar({ info, onChange }: { info: ProviderInfo; onChange: (p: ProviderInfo) => void }) {
   const t = useT()
   const [busy, setBusy] = useState(false)
@@ -386,31 +392,35 @@ function ProviderBar({ info, onChange }: { info: ProviderInfo; onChange: (p: Pro
     try { onChange(await api.setProvider(name)) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     setBusy(false)
   }
-  if (info.provider_source === 'none') {
+  const option = (name: string) => (
+    <button key={name} className="btn ai" disabled={busy} onClick={() => pick(name)}>
+      <b>{labelOf(info, name)}</b><span className="row-meta">{t.aiPlan[name] ?? ''}</span>
+    </button>
+  )
+  const apis = info.apis ?? []
+  if (info.provider_source === 'none' && !apis.length) {
     return <p className="warn" role="alert">{t.noCli}</p>
   }
-  if (info.needs_choice) {
+  if (info.needs_choice || info.provider_source === 'none') {
     return (
       <section className="card pick-ai">
         <h2>{t.chooseAi}</h2>
-        <p className="tip">{t.chooseAiLead}</p>
-        <div className="ai-options">
-          {info.available.map((name) => (
-            <button key={name} className="btn ai" disabled={busy} onClick={() => pick(name)}>
-              <b>{LABEL[name]}</b><span className="row-meta">{t.aiPlan[name]}</span>
-            </button>
-          ))}
-        </div>
+        <p className="tip">{info.needs_choice ? t.chooseAiLead : t.noCli}</p>
+        {info.needs_choice && <div className="ai-options">{info.available.map(option)}</div>}
+        {apis.length > 0 && <>
+          <p className="tip">{t.pickApi}</p>
+          <div className="ai-options">{apis.map(option)}</div>
+        </>}
         {error && <p className="err">{error}</p>}
       </section>
     )
   }
   const name = info.provider ?? ''
+  const notLoggedIn = name === 'codex' ? t.notLoggedInCodex : name === 'qwen' ? t.notLoggedInQwen
+    : name === 'claude' ? t.notLoggedInClaude : t.noApiKey(labelOf(info, name))
   return (
     <>
-      {info.logged_in === false && (
-        <p className="warn">{name === 'codex' ? t.notLoggedInCodex : name.endsWith('_api') ? t.noApiKey(LABEL[name]) : t.notLoggedInClaude}</p>
-      )}
+      {info.logged_in === false && <p className="warn">{notLoggedIn}</p>}
       {error && <p className="err">{error}</p>}
     </>
   )

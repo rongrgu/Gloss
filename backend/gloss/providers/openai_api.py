@@ -13,6 +13,7 @@ context.py with a stable prefix), no tools, structured output via a strict JSON 
 from __future__ import annotations
 
 import base64
+import dataclasses
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -26,6 +27,7 @@ from .schemas import from_strict, parse_json, to_strict
 DEFAULT_MODEL = "gpt-5.5"  # used when config leaves the model empty (or names a Claude alias); see README
 CLAUDE_ALIASES = {"haiku", "sonnet", "opus", "fable"}
 MAX_OUTPUT_TOKENS = 64000
+OFFICIAL_BASE_URL = "https://api.openai.com/v1"
 MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 
 
@@ -40,17 +42,29 @@ class OpenAIAPIProvider:
                         streams_text_deltas=True, supports_tools=False, supports_sessions=False)
     supports_tools = False
 
-    def __init__(self, model: str | None, api_key: str | None = None, timeout: float = 600, client: Any = None):
-        self.model = resolve_model(model)
+    def __init__(self, model: str | None, api_key: str | None = None, timeout: float = 600, client: Any = None, *,
+                 base_url: str = OFFICIAL_BASE_URL, key_env: str = "OPENAI_API_KEY", compat: bool = False,
+                 name: str = "openai_api", label: str = "OpenAI API", supports_images: bool = True,
+                 supports_output_schema: bool = True, max_output_tokens: int | None = None):
+        """`compat`: another company's Responses-compatible endpoint (DESIGN.md §6.3). Only core fields are sent:
+        no prompt_cache_breakpoint, no `store`, no output cap unless the endpoint sets one, a JSON schema only
+        if the endpoint says it enforces it; the model name is used as given."""
+        self.compat = compat
+        self.name, self.label, self.key_env = name, label, key_env
+        self.model = (model or "").strip() if compat else resolve_model(model)
+        self.max_output_tokens = max_output_tokens if compat else (max_output_tokens or MAX_OUTPUT_TOKENS)
+        self.caps = dataclasses.replace(self.caps, supports_images=supports_images,
+                                        supports_output_schema=supports_output_schema or not compat)
         if client is None:
             try:
                 import openai
             except ImportError as e:
-                raise ProviderError("the OpenAI API provider needs the openai SDK: pip install 'glossr[openai]'") from e
-            key = api_key or os.environ.get("OPENAI_API_KEY")
+                raise ProviderError("this provider needs the openai SDK: pip install 'glossr[openai]'") from e
+            key = api_key or os.environ.get(key_env)
             if not key:
-                raise ProviderError('provider = "openai_api" needs OPENAI_API_KEY to be set', ErrorKind.NOT_LOGGED_IN)
-            client = openai.AsyncOpenAI(api_key=key, timeout=timeout)
+                raise ProviderError(f'provider = "{name}" needs {key_env} to be set', ErrorKind.NOT_LOGGED_IN)
+            # Explicit base_url: the SDK would otherwise follow OPENAI_BASE_URL and send this key there (§6.3).
+            client = openai.AsyncOpenAI(api_key=key, base_url=base_url, timeout=timeout)
         self.client = client
 
     def build_request(self, parts: list[Part], system: str | None, json_schema: dict | None,
@@ -67,13 +81,16 @@ class OpenAIAPIProvider:
                                          "image_url": f"data:{media};base64,{data}"}
             else:
                 block = {"type": "input_text", "text": part.text or ""}
-            if part.cache:  # the end of a stable prefix (context.py); OpenAI also caches identical prefixes itself
+            if part.cache and not self.compat:  # the end of a stable prefix (context.py); OpenAI also caches identical prefixes itself
                 block["prompt_cache_breakpoint"] = {"mode": "explicit"}
             content.append(block)
-        req: dict[str, Any] = {"model": resolve_model(model) if model else self.model,
-                               "input": [{"role": "user", "content": content}],
-                               "max_output_tokens": MAX_OUTPUT_TOKENS,
-                               "store": False}  # nothing about the student's course is kept server-side
+        if model:
+            model = model.strip() if self.compat else resolve_model(model)
+        req: dict[str, Any] = {"model": model or self.model, "input": [{"role": "user", "content": content}]}
+        if self.max_output_tokens:
+            req["max_output_tokens"] = self.max_output_tokens
+        if not self.compat:
+            req["store"] = False  # nothing about the student's course is kept server-side
         if system:
             req["instructions"] = system
         if json_schema is not None:
@@ -104,29 +121,31 @@ class OpenAIAPIProvider:
                     if t == "response.output_text.delta":
                         yield Event("text_delta", text=ev.delta)
                     elif t == "error":
-                        yield fail(f"OpenAI API error: {getattr(ev, 'message', '')}")
+                        yield fail(f"{self.label} error: {getattr(ev, 'message', '')}")
                         return
                 final = await stream.get_final_response()
         except openai.AuthenticationError:
-            yield fail("invalid API key (401): check OPENAI_API_KEY", ErrorKind.NOT_LOGGED_IN)
+            yield fail(f"invalid API key (401): check {self.key_env}", ErrorKind.NOT_LOGGED_IN)
             return
         except openai.PermissionDeniedError as e:
             yield fail(f"API key not permitted (403): {e.message}", ErrorKind.NOT_LOGGED_IN)
             return
         except openai.RateLimitError as e:
             if getattr(e, "code", None) == "insufficient_quota":
-                yield fail("the OpenAI account is out of credit (insufficient_quota)", ErrorKind.QUOTA_EXCEEDED)
+                yield fail(f"{self.label}: the account is out of credit (insufficient_quota)", ErrorKind.QUOTA_EXCEEDED)
             else:
                 yield fail("rate limited by the API (429); try again shortly", ErrorKind.QUOTA_EXCEEDED)
             return
         except openai.APIStatusError as e:
-            if e.status_code >= 500:
-                yield fail(f"OpenAI API temporarily unavailable ({e.status_code}); try again shortly")
+            if e.status_code == 402:
+                yield fail(f"{self.label}: the account is out of credit (402)", ErrorKind.QUOTA_EXCEEDED)
+            elif e.status_code >= 500:
+                yield fail(f"{self.label} temporarily unavailable ({e.status_code}); try again shortly")
             else:
                 yield fail(f"API error ({e.status_code}): {e.message}")
             return
         except openai.APIConnectionError:
-            yield fail("cannot reach the OpenAI API; check your network")
+            yield fail(f"cannot reach the {self.label}; check your network")
             return
 
         u = getattr(final, "usage", None)
@@ -139,7 +158,7 @@ class OpenAIAPIProvider:
         if status in ("failed", "incomplete"):
             why = getattr(getattr(final, "error", None), "message", None) or \
                 getattr(getattr(final, "incomplete_details", None), "reason", None) or status
-            yield fail(f"OpenAI response {status}: {why}")
+            yield fail(f"{self.label} response {status}: {why}")
             return
         text = final.output_text
         data = None

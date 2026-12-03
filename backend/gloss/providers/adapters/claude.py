@@ -8,8 +8,9 @@ import re
 import shutil
 from pathlib import Path
 
-from ..base import Capabilities, ErrorKind, Event, ProviderError, RunRequest
+from ..base import Capabilities, ErrorKind, ProviderError, RunRequest
 from ..cli_runner import Prepared
+from .stream_json import StreamJsonParser
 
 # Every call: only read-only file tools exist (Read, plus Grep/Glob when asked), they are
 # pre-approved, they cannot leave the working folder (--restricted, verified for all three),
@@ -25,14 +26,20 @@ def find_claude() -> str | None:
     return shutil.which("claude") or shutil.which("claude.cmd")
 
 
+# A set ANTHROPIC_API_KEY silently overrides the subscription login (§2.1). ANTHROPIC_BASE_URL /
+# ANTHROPIC_AUTH_TOKEN are what DeepSeek's and Model Studio's docs tell people to set so that Claude Code uses
+# their models: left in, Gloss's "Claude" would quietly be another company's model on another bill (§6.3).
+FOREIGN_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN")
+
+
 def clean_env() -> dict[str, str]:
-    """A set ANTHROPIC_API_KEY silently overrides the subscription login (§2.1)."""
     env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)
+    for k in FOREIGN_ENV:
+        env.pop(k, None)
     return env
 
 
-class ClaudeAdapter:
+class ClaudeAdapter(StreamJsonParser):
     name = "claude"
     caps = Capabilities(supports_output_schema=True, supports_image_flag=False, supports_append_system_prompt=True,
                         streams_text_deltas=True)
@@ -97,47 +104,8 @@ class ClaudeAdapter:
                 + "Use the Read tool to view each of these images (absolute paths) before answering:\n"
                 + "\n".join(paths) + "\n</attached_images>")
 
-    def parse_line(self, obj: dict, state: dict) -> list[Event]:
-        kind = obj.get("type")
-        out: list[Event] = []
-        if kind == "system" and obj.get("subtype") == "init":
-            state["model"] = obj.get("model")
-            if obj.get("session_id"):
-                out.append(Event("session", session_id=obj["session_id"], raw=obj))
-        elif kind == "stream_event" and obj.get("parent_tool_use_id") is None:
-            e = obj.get("event", {})
-            if e.get("type") == "message_start" and state.get("text"):
-                # A new assistant message after one that had text (a preamble before a tool call):
-                # close the old one so the consumer starts over with the next delta.
-                out.append(Event("text_final", text=state["text"]))
-                state["text"] = ""
-            elif e.get("type") == "content_block_delta" and e.get("delta", {}).get("type") == "text_delta":
-                state["text"] = state.get("text", "") + e["delta"]["text"]
-                out.append(Event("text_delta", text=e["delta"]["text"]))
-        elif kind == "assistant" and obj.get("parent_tool_use_id") is None:
-            for block in obj.get("message", {}).get("content", []):
-                name = block.get("name", "")
-                if block.get("type") == "tool_use" and (name in READ_ONLY_TOOLS or name.startswith("mcp__gloss__")):
-                    out.append(Event("tool", name=name, data=block.get("input") or {}, raw=obj))
-        elif kind == "result":
-            u = obj.get("usage") or {}
-            if u:
-                out.append(Event("usage", data={
-                    "input_tokens": u.get("input_tokens"), "output_tokens": u.get("output_tokens"),
-                    "cache_read_tokens": u.get("cache_read_input_tokens"),
-                    "cache_write_tokens": u.get("cache_creation_input_tokens")}))
-            if obj.get("is_error"):
-                errors = " ".join(obj.get("errors") or [])
-                text = obj.get("result") or errors
-                out.append(Event("error", error_kind=self.classify_error(f"{text} {errors}", None, None,
-                                                                            obj.get("api_error_status")),
-                                 text=f"claude error ({obj.get('api_error_status') or obj.get('subtype')}): {text}",
-                                 raw=obj))
-            else:
-                out.append(Event("done", text=obj.get("result") or "", session_id=obj.get("session_id"),
-                                 model=state.get("model"), cost_usd=obj.get("total_cost_usd"),
-                                 data=obj.get("structured_output"), raw=obj))
-        return out
+    def tool_name(self, name: str) -> str | None:
+        return name if name in READ_ONLY_TOOLS or name.startswith("mcp__gloss__") else None
 
     def classify_error(self, text: str, returncode: int | None, req: RunRequest | None,
                        status: int | None = None) -> ErrorKind:

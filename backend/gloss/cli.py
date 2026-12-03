@@ -58,18 +58,19 @@ def serve(args: argparse.Namespace) -> int:
         print("  (run `gloss doctor` for details; starting anyway)\n", file=sys.stderr)
 
     from .i18n import Prefs
-    from .providers.factory import LABELS, choose_provider
+    from .providers.factory import choose_provider, join_names, label
     from .config import app_dir
 
     ch = choose_provider(cfg, Prefs(app_dir() / "prefs.json").provider)
     if ch.source == "none":
         pass  # the startup checks above already said so
     elif ch.source == "pending":
-        print("  Both Claude Code and Codex are installed: choose one on the home page "
-              "(using Claude Code until you do).", flush=True)
+        names = join_names([label(n) for n in ch.available])
+        print(f"  {names} are installed: choose one on the home page "
+              f"(using {label(ch.available[0])} until you do).", flush=True)
     else:
         why = {"config": "set in config.toml", "choice": "your choice", "auto": "the only one installed"}[ch.source]
-        print(f"  Using {LABELS.get(ch.name, ch.name)} ({why}).", flush=True)
+        print(f"  Using {label(ch.name)} ({why}).", flush=True)
     port = args.port or free_port(DEFAULT_PORT)
     url = f"http://127.0.0.1:{port}/"
     print(f"Gloss is running at {url}  (Ctrl+C to stop)", flush=True)

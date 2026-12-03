@@ -54,11 +54,14 @@ export interface Tree {
 /** App-wide preferences (DESIGN.md §9.3). */
 /** Which LLM answers (DESIGN.md §6.2). */
 export interface ProviderInfo {
-  provider: string | null // claude | codex | anthropic_api | openai_api; null: none installed
+  provider: string | null // claude | codex | qwen | anthropic_api | openai_api | deepseek_api | … ; null: none installed
   provider_source: 'config' | 'choice' | 'auto' | 'pending' | 'none'
   available: string[] // installed CLIs
-  needs_choice: boolean // both CLIs installed and none picked yet
+  needs_choice: boolean // several CLIs installed and none picked yet
   logged_in: boolean | null
+  apis?: string[] // API providers ready to switch to (key set, config complete); never picked automatically
+  labels?: Record<string, string> // display names: "Qwen Code", "DeepSeek API"…
+  sees_images?: boolean // false: the model only gets the slides' extracted text (DESIGN.md §6.3)
 }
 
 export interface Prefs extends ProviderInfo {
@@ -273,6 +276,7 @@ export interface PastExam {
   pages: number
   created_at: string
   folder: string // where it is stored, relative to the library
+  has_text?: boolean // false: a scan (page images only)
 }
 
 export interface SlideData {

@@ -59,3 +59,24 @@ def qa_session(page_image: Path, opening: str, history: tuple[str, list[str], st
 def qa_resume(current: str, current_images: list[Path]) -> list[Part]:
     """A follow-up in a live CLI session: only the new message."""
     return [Part(text=current), *(Part(image=Path(i)) for i in current_images)]
+
+
+NO_IMAGE = "（这里本来有一张图片（slide 页面或选区截图），但当前的模型看不到图片，只能依据上面提取出的文字。" \
+           "图里的公式、图表如果文字里没有，就说明看不到，不要猜。）"
+
+
+def without_images(parts: list[Part]) -> list[Part]:
+    """For models that can't see images (DESIGN.md §6.3): each image becomes one note. The page's extracted
+    text (sorted by position) is already in the prompt (explain-slide / qa-opening), and a region question
+    carries the text its selection covers (Tutor._tagged), so nothing else needs adding. Consecutive images
+    share one note; cache breakpoints stay where they were."""
+    out: list[Part] = []
+    for p in parts:
+        if p.image is None:
+            out.append(p)
+        elif out and out[-1].text == NO_IMAGE:
+            if p.cache:
+                out[-1] = Part(text=NO_IMAGE, cache=True)
+        else:
+            out.append(Part(text=NO_IMAGE, cache=p.cache))
+    return out

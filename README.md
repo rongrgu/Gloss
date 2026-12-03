@@ -1,8 +1,8 @@
 # Gloss
 
-Ask questions right on your lecture slides. A local study app powered by your own Claude Code or Codex.
+Ask questions right on your lecture slides. A local study app powered by your own Claude Code, Codex or Qwen Code — or an API key.
 
-把 PDF 课件变成可以提问的学习空间：思维导图、逐页讲解、在 slide 上框选提问、笔记。全部在本地运行，用你自己的 Claude Code 或 Codex。
+把 PDF 课件变成可以提问的学习空间：思维导图、逐页讲解、在 slide 上框选提问、笔记。全部在本地运行，用你自己的 Claude Code、Codex 或 Qwen Code，也可以用 DeepSeek、通义千问、智谱 GLM 等的 API key。
 
 ## What it does
 
@@ -22,9 +22,10 @@ Feeding slides straight into a chat gives you one long linear transcript where f
 - **Python 3.11+** and [uv](https://docs.astral.sh/uv/).
 - **One AI coding CLI, installed and logged in** — either works, and Gloss finds it on its own:
   - **[Claude Code](https://code.claude.com)** with a Claude plan that includes it (run `claude` once and use `/login`), or
-  - **[OpenAI Codex CLI](https://github.com/openai/codex)** with a ChatGPT plan that includes Codex (run `codex login`).
+  - **[OpenAI Codex CLI](https://github.com/openai/codex)** with a ChatGPT plan that includes Codex (run `codex login`), or
+  - **[Qwen Code](https://github.com/QwenLM/qwen-code)** (`qwen`) with a model provider and API key set up in `~/.qwen/settings.json` (Model Studio, DeepSeek, GLM, OpenRouter…; billed to that key).
 
-  If both are installed, the home page asks which one to use, and you can switch later from the name next to the Gloss title. Gloss calls the CLI on your machine; it never sees your credentials. Explanations and answers count toward your plan's usage limits, so on a smaller plan you may want a lighter model (see [Configuration](#configuration)). You can also use an API key instead of a plan ([see below](#choosing-the-llm-your-cli-login-or-an-api-key)).
+  If more than one is installed, the home page asks which one to use, and you can switch later from the name next to the Gloss title. Gloss calls the CLI on your machine; it never sees your credentials. Explanations and answers count toward your plan's usage limits, so on a smaller plan you may want a lighter model (see [Configuration](#configuration)). You can also use an API key instead — Anthropic, OpenAI, DeepSeek, Qwen (Model Studio), GLM, or any OpenAI-compatible endpoint ([see below](#choosing-the-llm-your-cli-login-or-an-api-key)).
 
 You do **not** need Node.js: the web interface ships pre-built.
 
@@ -86,8 +87,8 @@ A `.gls` file is self-contained: send it to a classmate and they can read everyt
 - **What goes to the AI provider:** when you ask for an explanation, a question, a mind map, a quiz or a cheatsheet, Gloss runs your `claude` or `codex` command with the relevant slide text, images and your notes, so that content is processed by Anthropic (Claude Code) or OpenAI (Codex) under your account, exactly as if you had pasted it into the CLI yourself.
 - **It uses your own login and your plan's usage.** Gloss does not log you in, store tokens, or proxy anyone else's account. Each person runs their own copy with their own account.
 - **About the providers' terms:** Anthropic does not allow third-party products to offer claude.ai login or to use people's subscription usage unless approved, and expects commercial products to use API keys. Gloss is a free, source-available tool that you run yourself, driving your own locally installed CLI. It is not affiliated with or endorsed by Anthropic or OpenAI. Whether CLI usage keeps counting toward subscription limits is up to each provider and may change; you can switch Gloss to an API key instead (see [Choosing the LLM](#choosing-the-llm-your-cli-login-or-an-api-key)).
-- **API keys in your environment:** if `ANTHROPIC_API_KEY` is set, Claude Code bills that key instead of your subscription; likewise `OPENAI_API_KEY` / `CODEX_API_KEY` for Codex. Gloss removes them when it calls the CLI, so your plan is used, and `gloss doctor` warns you if they're set.
-- **Locked down by default:** the AI can only read, never write or run anything. Claude Code gets only read-only file tools (Read, plus Grep/Glob for searching the course), restricted to that course's own working folder (`--restricted`); Codex runs in its read-only sandbox (`--sandbox read-only`) in that same folder. Neither can edit files or read your other courses. The local server only accepts requests from `localhost` and refuses requests from other websites.
+- **API keys in your environment:** if `ANTHROPIC_API_KEY` is set, Claude Code bills that key instead of your subscription; likewise `OPENAI_API_KEY` / `CODEX_API_KEY` for Codex. Gloss removes them when it calls the CLI, so your plan is used, and `gloss doctor` warns you if they're set. It also removes `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` (which DeepSeek's and Alibaba's docs tell you to set so Claude Code uses their models) and `OPENAI_BASE_URL` for Codex, so "Claude" in Gloss is always Claude. Each API key is sent only to its own provider's address.
+- **Locked down by default:** the AI can only read, never write or run anything. Claude Code gets only read-only file tools (Read, plus Grep/Glob for searching the course), restricted to that course's own working folder (`--restricted`); Codex runs in its read-only sandbox (`--sandbox read-only`) in that same folder; Qwen Code runs in plan mode with every tool except file reading and searching removed, and in safe mode (no hooks, extensions, user MCP servers or memory files), so it can't write, run commands, fetch the web, or read outside the course folder (verified on qwen 0.28.0). None of them can edit files or read your other courses. The local server only accepts requests from `localhost` and refuses requests from other websites.
 
 ## Course materials and copyright
 
@@ -107,14 +108,16 @@ Copy `config.example.toml` to `config.toml` (in the repo; or `~/.gloss/config.to
 | `quiz_verify` | `true` | check every quiz answer key against the slides with a second call |
 | `digest_model` | (unset) | model for lecture summaries and study-profile updates; unset uses `model` (newer form: `[llm.models] digest`) |
 | `use_profile` | `true` | mention relevant weak points from the study profile in new explanations and question sessions |
-| `[llm] provider` | (detected) | which LLM answers: `claude`, `codex`, `anthropic_api` or `openai_api` (see below). Unset, Gloss uses the installed CLI, or asks on the home page when both are. The older top-level `provider = "claude_cli"` still works |
+| `[llm] provider` | (detected) | which LLM answers: `claude`, `codex`, `qwen`, `anthropic_api`, `openai_api`, `deepseek_api`, `qwen_api`, `glm_api` or `compat:<name>` (see below). Unset, Gloss uses the installed CLI, or asks on the home page when several are. The older top-level `provider = "claude_cli"` still works |
+| `[llm] images` | (by model) | whether the model can see images; see [models that can't see images](#models-that-cant-see-images) |
+| `[llm.endpoints.<name>]` | presets | base URL, key variable, model… of a compatible endpoint (see `config.example.toml`) |
 | `[llm.models]` | (empty) | a model per use: `outline` (mind map, transcript alignment), `explain`, `qa`, `digest`, `quiz`, `cheatsheet`; empty uses `model` |
 | `library` | `~/Gloss` | where imported courses are saved |
-| `claude_bin` / `codex_bin` | found on `PATH` | path to the `claude` / `codex` executable |
+| `claude_bin` / `codex_bin` / `qwen_bin` | found on `PATH` | path to the `claude` / `codex` / `qwen` executable |
 
 ### Choosing the LLM: your CLI login, or an API key
 
-**You usually don't need to configure anything.** Gloss looks for Claude Code (`claude`) and Codex (`codex`) when it starts: if only one is installed it uses that one; if both are, the home page asks which to use; the one in use is shown next to the Gloss title at the top left, and clicking it lets you switch; if neither is, the home page and `gloss doctor` tell you. `gloss doctor` shows which one is in use (`--live` sends a tiny test prompt).
+**You usually don't need to configure anything.** Gloss looks for Claude Code (`claude`), Codex (`codex`) and Qwen Code (`qwen`) when it starts: if only one is installed it uses that one; if several are, the home page asks which to use; the one in use is shown next to the Gloss title at the top left, and clicking it lets you switch; if none is, the home page and `gloss doctor` tell you. APIs are never picked automatically, but once one is set up (its key in the environment, its endpoint complete) the switch menu offers it. `gloss doctor` shows which one is in use (`--live` sends a tiny test prompt).
 
 To always use a particular backend, including the API ones, set `provider` under `[llm]` in `config.toml`:
 
@@ -122,14 +125,25 @@ To always use a particular backend, including the API ones, set `provider` under
 |---|---|---|
 | `claude` (default) | your logged-in Claude Code (`claude`) | your Claude plan |
 | `codex` | your logged-in OpenAI Codex CLI (`codex`; run `codex login` first) | your ChatGPT / Codex plan |
+| `qwen` | Qwen Code (`qwen`) with the model and key set up in `~/.qwen/settings.json` | per token, that key (Qwen OAuth's free tier ended 2026-04-15) |
 | `anthropic_api` | the Anthropic API (`pip install 'glossr[anthropic]'`) | per token, the key in `ANTHROPIC_API_KEY` |
 | `openai_api` | the OpenAI API (`pip install 'glossr[openai]'`) | per token, the key in `OPENAI_API_KEY` |
+| `deepseek_api` | DeepSeek's API (`pip install 'glossr[openai]'`; default model `deepseek-flash`) | per token, `DEEPSEEK_API_KEY` |
+| `qwen_api` | Qwen on Alibaba Model Studio / 百炼 — set `base_url` (region) and `model` in `[llm.endpoints.qwen]` | per token, `DASHSCOPE_API_KEY` |
+| `glm_api` | GLM on Z.ai (default model `glm-5v-turbo`; China's BigModel: change `base_url`, separate account) | per token, `ZAI_API_KEY` |
+| `compat:<name>` | any OpenAI-compatible (or Anthropic-compatible) endpoint you define in `[llm.endpoints.<name>]`: Kimi, OpenRouter, a local vLLM / Ollama… | whoever runs it |
 
 - **CLIs use your own account and plan.** Gloss runs the CLI on your machine; it never sees your login. If `ANTHROPIC_API_KEY` (for `claude`) or `OPENAI_API_KEY` / `CODEX_API_KEY` (for `codex`) is set, Gloss removes it when calling the CLI so your plan is used, not the key (for codex, `codex_auth = "api_key"` under `[llm]` opts into the key).
 - **API keys are read from the environment only** — never from `config.toml`, never written to logs, `.gls` files or exports.
-- **Both CLIs run read-only.** The model can read the course's own working folder and nothing else is ever written by it; Gloss writes everything itself after checking it.
+- **All CLIs run read-only.** The model can read the course's own working folder and nothing else is ever written by it; Gloss writes everything itself after checking it.
 - **API providers differ in two ways:** they can't search the rest of the course or make quizzes (both need tools), and every question resends the slide and its earlier Q&A. Gloss orders that context so the repeated part is served from the providers' prompt cache. With `anthropic_api`, models that support it get Anthropic's server-side refusal fallback. With `openai_api`, the default model is `gpt-5.5`; set `model` (or `[llm.models]`) to choose another.
+- **DeepSeek, Qwen and GLM APIs** are untested against the real services so far (no keys here); they use the same streaming, caching and error handling as the others, with only the core request fields. Their JSON-schema enforcement isn't relied on: Gloss asks for JSON in the prompt and checks the result, as it does for any provider that can't enforce a schema. The GLM Coding Plan has its own endpoint and terms; Gloss uses the general pay-as-you-go one.
+- **Qwen Code** has no login check of its own, so the home page only knows whether some key is set up; `gloss doctor --live` sends a tiny request to be sure. Its quizzes work like Claude's and Codex's (it gets the same course tools).
 - **Switching provider** keeps everything: a page's questions continue with the new provider, which is given the earlier Q&A on that page.
+
+### Models that can't see images
+
+Some models only read text: most DeepSeek models (all but `deepseek-flash`), GLM text models (`glm-5.x`; the `…v` models can see), and Qwen's coder models. Gloss guesses from the model name; set `[llm] images = true / false` if it guesses wrong. For such a model, Gloss sends each slide's extracted text instead of its picture, and the slide page says so: formulas and diagrams that exist only as images are lost, and scanned past exams (pictures, no text) can't be replicated.
 
 **Changing how Gloss explains things:** the prompts are plain Markdown in `claude_workspace/` (`CLAUDE.md` for the tutor's role, `prompts/*.md` for each task). Edit them to change the style, for example exam-focused or more concise. Changes apply to new explanations and to new question sessions.
 
@@ -137,8 +151,9 @@ To always use a particular backend, including the API ones, set `provider` under
 
 Start with `uv run gloss doctor`.
 
-- **"claude not found"** / **"codex not found"** — install the CLI, or set `claude_bin` / `codex_bin` in `config.toml`.
-- **"not logged in"** — for Claude Code, run `claude` in a terminal and use `/login`; for Codex, run `codex login`.
+- **"claude not found"** / **"codex not found"** / **"qwen not found"** — install the CLI, or set `claude_bin` / `codex_bin` / `qwen_bin` in `config.toml`.
+- **"not logged in"** — for Claude Code, run `claude` in a terminal and use `/login`; for Codex, run `codex login`; for Qwen Code, set up a model provider and key in `~/.qwen/settings.json`; for an API, set its key variable (`DEEPSEEK_API_KEY`, `DASHSCOPE_API_KEY`, `ZAI_API_KEY`…) in the shell that starts Gloss.
+- **"needs base_url, model"** — `qwen_api` (and your own `compat:` endpoints) need `[llm.endpoints.<name>]` in `config.toml`; see `config.example.toml`.
 - **An answer failed** — the question is kept; press 重试 (retry). Common causes are usage limits or a network problem; the error message comes from the CLI (Claude Code or Codex).
 - **Port in use** — Gloss picks the next free port automatically, or pass `--port`.
 
