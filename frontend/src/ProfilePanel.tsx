@@ -9,7 +9,7 @@ import { Markdown } from './Markdown'
 import { go, href, rememberPath } from './route'
 import { RowMenu } from './RowMenu'
 
-const AUTO = ['digest', 'organize', 'quiz', 'mark']
+const AUTO = ['digest', 'organize', 'quiz', 'mark', 'import']
 
 /** The course's study profile (DESIGN.md §15.4): weak points by concept, with evidence and history.
  *  Also where cheatsheets are made and listed (§16.5). */
@@ -21,6 +21,7 @@ export function ProfilePanel({ listing }: { listing: Listing }) {
   const [error, setError] = useState<string | null>(null)
   const [history, setHistory] = useState(false)
   const [showResolved, setShowResolved] = useState(false)
+  const [showImports, setShowImports] = useState(false)
 
   const load = useCallback(() => api.profile(folder).then(setP).catch(() => {}), [folder])
   const follow = useCallback((job: JobInfo) => {
@@ -44,7 +45,7 @@ export function ProfilePanel({ listing }: { listing: Listing }) {
     try { follow((await api.organizeProfile(folder)).job) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
   const openEvidence = async (e: Evidence) => {
-    const lec = p?.lectures[e.lecture]
+    const lec = e.lecture ? p?.lectures[e.lecture] : undefined
     if (!lec || !e.page) return
     try {
       const c = await api.open(lec.file)
@@ -79,12 +80,15 @@ export function ProfilePanel({ listing }: { listing: Listing }) {
       {w.summary && <Markdown text={w.summary} className="wp-summary" />}
       <div className="wp-ev">
         {w.evidence.map((e) => {
-          const lec = p.lectures[e.lecture]
-          const label = lec ? t.evidenceWhere(lec.number, e.page ?? 0) : t.evidenceGone
+          const lec = e.lecture ? p.lectures[e.lecture] : undefined
+          const chat = e.kind === 'chat'
+          const where = lec && e.page ? t.evidenceWhere(lec.number, e.page) : null
+          const label = chat ? t.chatEvidence + (where ? ' · ' + where : '') : lec ? t.evidenceWhere(lec.number, e.page ?? 0) : t.evidenceGone
+          const gone = !lec && !(chat && !e.lecture)
           return (
             <button key={e.id} className={'ev ' + (e.polarity > 0 ? 'bad' : 'good')} disabled={!lec || !e.page}
-              title={(e.note || '') + (lec ? '' : ` · ${t.evidenceGone}`)} onClick={() => openEvidence(e)}>
-              {e.kind === 'quiz' ? <Icon name="doc" /> : <Icon name="select" />}{label}
+              title={(e.note || '') + (gone ? ` · ${t.evidenceGone}` : '')} onClick={() => openEvidence(e)}>
+              {e.kind === 'quiz' ? <Icon name="doc" /> : chat ? <Icon name="log" /> : <Icon name="select" />}{label}
             </button>
           )
         })}
@@ -127,6 +131,30 @@ export function ProfilePanel({ listing }: { listing: Listing }) {
           {showResolved && <ul className="wps">{by('resolved').map(item)}</ul>}
         </div>
       )}
+      {p.imports.length > 0 && (
+        <div>
+          <button className="linkbtn" onClick={() => setShowImports((x) => !x)}>
+            {t.chatImports} · {p.imports.length} {showImports ? '▴' : '▾'}
+          </button>
+          {showImports && (
+            <ul className="wps chat-imports">
+              {p.imports.map((im) => (
+                <li key={im.id} className="wp">
+                  <div className="wp-head">
+                    <span className="wp-id">{im.id}</span>
+                    <span className="wp-concept">{im.title}</span>
+                    <span className="spacer" />
+                    <span className="row-meta">{im.created_at.slice(0, 10)}</span>
+                    <button className="btn ghost icon-btn" title={t.deleteImport} aria-label={t.deleteImport}
+                      onClick={() => act(() => api.deleteImport(folder, im.id))}><Icon name="trash" /></button>
+                  </div>
+                  {im.summary && <Markdown text={im.summary} className="wp-summary" />}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       <SheetList listing={listing} />
       {history && (
         <ul className="history">
@@ -153,6 +181,7 @@ function describeChange(c: Record<string, unknown>, t: ReturnType<typeof useT>):
     case 'delete': return t.chDelete(s('id'))
     case 'attach': return t.chAttach(s('id'))
     case 'pending': return t.chPending(s('page'))
+    case 'delete_import': return t.chDeleteImport(s('id'))
     default: return s('op')
   }
 }

@@ -62,6 +62,8 @@ class FakeProvider:
             return
         if req.output_schema is not None:
             data = self.structured.pop(0)
+            if isinstance(data, Exception):
+                raise data
             yield Event("done", text=json.dumps(data, ensure_ascii=False), model=self.model, cost_usd=0.0, data=data)
             return
         half = len(self.reply) // 2

@@ -7,6 +7,7 @@ import { RowMenu } from './RowMenu'
 import { CatchUp } from './CatchUp'
 import { QuizPanel } from './QuizPanel'
 import { ProfilePanel } from './ProfilePanel'
+import { ImportChatDialog } from './ImportChat'
 import { go, href, rememberPath } from './route'
 
 type Drag = { path: string; kind: 'lecture' | 'folder' }
@@ -28,6 +29,7 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
   const [error, setError] = useState<string | null>(null)
   const [over, setOver] = useState(false)
   const [opening, setOpening] = useState(false) // the "open a Gloss file" dialog
+  const [importing, setImporting] = useState(false) // the "import earlier study chats" dialog (§18)
   const [moving, setMoving] = useState<{ path: string; name: string } | null>(null)
   const [target, setTarget] = useState<string | null>(null) // 'folder:<path>' | 'at:<index>'
   const drag = useRef<Drag | null>(null)
@@ -307,9 +309,10 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
             <p className={'drop-line' + (over ? ' over' : '')}>{busy ?? t.importInto(here)}</p>
           ) : null}
           </div>
-          {root && (
+          {listing && (root || hasProfile || listing.kind === 'empty') && (
             <div className="lib-foot">
-              <button className="btn ghost" onClick={() => setOpening(true)}><Icon name="doc" />{t.openGlossFile}</button>
+              <button className="btn ghost" onClick={() => setImporting(true)}><Icon name="log" />{t.importChat}</button>
+              {root && <button className="btn ghost" onClick={() => setOpening(true)}><Icon name="doc" />{t.openGlossFile}</button>}
             </div>
           )}
         </section>
@@ -324,6 +327,7 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
 
         {error && <p className="err" role="alert">{error}</p>}
       </main>
+      {importing && <ImportChatDialog folder={folder} onClose={() => { setImporting(false); reload() }} />}
       {opening && <OpenFileDialog folder={folder} onClose={() => setOpening(false)}
         onOpened={(c) => { setOpening(false); onOpen(c) }} />}
       {moving && (

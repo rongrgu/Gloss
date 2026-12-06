@@ -35,6 +35,7 @@ from .ingest import IngestError, create_course
 from .jobs import JobManager
 from .quiz import TYPES, QuizMaker, QuizStore, all_quizzes
 from .digest import Digester, digest_dict
+from .chat_import import ChatImportError, ChatImporter, parse as parse_chat, pick as pick_chats
 from .profile import STATUSES as WP_STATUSES, ProfileError, ProfileStore, Profiler, on_mark, on_quiz_answer
 from .providers import LLMProvider, ProviderError
 from .providers.claude_cli import find_claude
@@ -246,6 +247,11 @@ class WeakPointPatch(BaseModel):
     summary: str | None = None
 
 
+class MatchBody(BaseModel):
+    folder: str
+    keys: list[str]
+
+
 class MergeBody(BaseModel):
     into: str
 
@@ -327,6 +333,7 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
     profiler = Profiler(tutor, config.library, model=config.model_for("digest"))
     sheets = SheetMaker(tutor, config.library, model=config.model_for("cheatsheet"))
     digester = Digester(tutor, config.library, model=config.model_for("digest"), profiler=profiler)
+    importer = ChatImporter(profiler, config.library, model=config.model_for("digest"), read_model=config.model_for("import"))
     if config.use_profile:
         tutor.weak_points = profiler.relevant
 
@@ -734,7 +741,7 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
                 lectures[info["course_id"]] = {"file": str(p), "title": info["title"], "number": i}
         job = profiler.active(folder)
         return {"weak_points": store.weak_points(), "pending": store.pending(), "revisions": store.revisions(),
-                "lectures": lectures, "job": job.to_dict() if job else None}
+                "imports": store.imports(), "lectures": lectures, "job": job.to_dict() if job else None}
 
     @app.get("/api/library/profile")
     async def get_profile(folder: str = ""):
@@ -775,6 +782,67 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
                 raise HTTPException(404, "no such weak point")
             ed.delete(wid)
         return profile_dict(folder)
+
+    @app.delete("/api/library/profile/imports/{iid}")
+    def delete_import(iid: str, folder: str = ""):
+        try:
+            ProfileStore(folders.folder(folder)).delete_import(iid)
+        except ProfileError as e:
+            raise HTTPException(404, str(e)) from e
+        return profile_dict(folder)
+
+    # --- importing earlier study chats (§18) ---
+
+    async def chat_source(file: UploadFile | None, text: str | None):
+        if file is not None:
+            data = await file.read()
+            name = file.filename or ""
+        elif text and text.strip():
+            data, name = text.encode(), ""
+        else:
+            raise HTTPException(422, "give a file or paste the chat")
+        try:
+            return parse_chat(data, name)
+        except ChatImportError as e:
+            raise HTTPException(422, str(e)) from e
+
+    @app.post("/api/library/chat-import/preview")
+    async def preview_chat(file: UploadFile | None = File(None), text: str | None = Form(None)):
+        from .chat_import import CHUNK, MAX_CHUNKS
+        source, convs = await chat_source(file, text)
+        return {"source": source, "conversations": [c.summary() for c in convs], "chunk": CHUNK,
+                "max_chunks": MAX_CHUNKS, "model": importer.reader_model()}
+
+    @app.post("/api/library/chat-import/match")
+    def match_chat(body: MatchBody):
+        """Earlier imports in `folder` that the chosen chat largely repeats: the same chat imported again, or
+        continued since (§18.10). The title plays no part: two chats can share one."""
+        from .chat_import import MATCH_MIN, overlap
+        imports = {i["id"]: i for i in ProfileStore(folders.folder(body.folder)).imports()}
+        out = []
+        for iid, text in ProfileStore(folders.folder(body.folder)).transcripts().items():
+            share = overlap(body.keys, text or "")
+            if share >= MATCH_MIN:
+                i = imports[iid]
+                out.append({"id": iid, "title": i["title"], "created_at": i["created_at"], "overlap": round(share, 2)})
+        return {"matches": sorted(out, key=lambda m: -m["overlap"])}
+
+    @app.post("/api/library/chat-import")
+    async def import_chat(file: UploadFile | None = File(None), text: str | None = Form(None),
+                          ids: str | None = Form(None), folder: str = Form(""), replace: str | None = Form(None)):
+        """`replace`: a JSON list of earlier import ids of the same chat (see /match)."""
+        source, convs = await chat_source(file, text)
+        try:
+            chosen = pick_chats(convs, json.loads(ids) if ids else None)
+        except (ValueError, TypeError) as e:
+            raise HTTPException(422, str(e)) from e
+        if profiler.active(folder):
+            raise HTTPException(409, "the study profile of this folder is being updated; try again when it finishes")
+        try:
+            job = importer.start(folder, source, chosen, replace=json.loads(replace) if replace else None)
+        except ChatImportError as e:
+            raise HTTPException(422, str(e)) from e
+        return {"job": job.to_dict()}
 
     @app.post("/api/library/profile/undo")
     def undo_profile(folder: str = ""):
