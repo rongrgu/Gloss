@@ -1,4 +1,5 @@
 import { EditorContent } from '@tiptap/react'
+import { isSendEnter } from './keys'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, followJob, type JobInfo, type SheetVersion } from './api'
 import { Brand, Icon } from './Icon'
@@ -154,7 +155,7 @@ export default function SheetPage({ folder, sid }: { folder: string; sid: string
             )}
             <textarea rows={3} value={request} placeholder={t.sheetAskPlaceholder} disabled={running}
               onChange={(e) => setRequest(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
+              onKeyDown={(e) => { if (isSendEnter(e)) { e.preventDefault(); send() } }} />
             <button className="btn primary" disabled={running || !request.trim()}><Icon name="send" />{t.send}</button>
           </form>
         </aside>

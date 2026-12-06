@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { isSendEnter } from './keys'
 import { api, type Message, type Thread } from './api'
 import { placePopup, type Box } from './geometry'
 import { useT } from './i18n'
@@ -87,7 +88,7 @@ export function Composer({ anchor, quote, tick, z, onCancel, onSubmit }: {
       <textarea id="ask" ref={ta} value={q} placeholder={m.askPlaceholder}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit() }
+          if (isSendEnter(e)) { e.preventDefault(); submit() }
           if (e.key === 'Escape') onCancel()
         }} />
       {err && <p className="err">{err}</p>}
@@ -198,7 +199,7 @@ export function ChatBox({ cid, thread, stream, queuedBehind, anchor, tick, z, on
       <div className="cfoot">
         <input type="text" value={draft} placeholder={busy ? m.followUpWait : m.followUp}
           aria-label={m.followUpIn(t.n)} onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
+          onKeyDown={(e) => { if (isSendEnter(e, { shift: true })) { e.preventDefault(); send() } }} />
         <button className="send" aria-label={m.sendFollowUp} onClick={send} disabled={busy || !draft.trim()}><Icon name="send" /></button>
       </div>
     </Popup>
