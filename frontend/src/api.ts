@@ -25,7 +25,7 @@ export interface Thread {
 
 export interface JobInfo {
   id: string
-  kind: 'explain' | 'answer' | 'tree' | 'align' | 'quiz' | 'digest' | 'profile' | 'cheatsheet'
+  kind: 'explain' | 'answer' | 'tree' | 'align' | 'quiz' | 'digest' | 'profile' | 'cheatsheet' | 'chat_import'
   status: 'queued' | 'running' | 'done' | 'error'
   page?: number
   thread_id?: string
@@ -136,8 +136,8 @@ export type WeakStatus = 'open' | 'improving' | 'resolved'
 
 export interface Evidence {
   id: number
-  kind: 'thread' | 'quiz'
-  lecture: string // course id of the .gloss
+  kind: 'thread' | 'quiz' | 'chat' // chat: from an imported chat (§18), ref = import id
+  lecture: string | null // course id of the .gloss
   page: number | null
   ref: string // thread id or quiz question id
   polarity: 1 | -1 // +1 not understood, -1 understood
@@ -160,8 +160,41 @@ export interface Profile {
   weak_points: WeakPoint[]
   pending: (Omit<Evidence, 'id'> & { id: number })[]
   revisions: { id: number; trigger: string; changes: Record<string, unknown>[]; undone: boolean; created_at: string }[]
+  imports: ChatImport[]
   lectures: Record<string, { file: string; title: string; number: number }>
   job: JobInfo | null
+}
+
+/** A chat imported from another AI app (DESIGN.md §18). */
+export interface ChatImport {
+  id: string
+  title: string
+  source: string
+  conversations: number
+  summary: string
+  data: { studied?: { topic: string; lecture: string | null; pages: number[] }[] }
+  model: string | null
+  created_at: string
+}
+
+export interface ChatPreview {
+  source: 'claude.ai' | 'chatgpt' | 'claude-code' | 'text' | string
+  conversations: { id: string; title: string; created_at: string | null; messages: number; chars: number; preview: string
+                   keys: string[] }[] // fingerprints of the student's lines, to recognize a chat imported before
+  chunk: number // characters per model call; longer chats are read in parts
+  max_chunks: number
+  model: string | null // the model that reads (null: the provider's default)
+}
+
+/** An earlier import that the chosen chat largely repeats (DESIGN.md §18.10). */
+export interface ChatMatch { id: string; title: string; created_at: string; overlap: number }
+
+export type ChatInput = { file: File } | { text: string }
+const chatForm = (input: ChatInput) => {
+  const fd = new FormData()
+  if ('file' in input) fd.append('file', input.file)
+  else fd.append('text', input.text)
+  return fd
 }
 
 /** Quizzes (DESIGN.md §13.5, §13.8). */
@@ -306,8 +339,13 @@ export type JobEvent =
   | { type: 'tool'; name: string; target: string } // 'page:7' | 'course' | 'search:<pattern>' | 'file' | 'files'
   | { type: 'done'; message?: Message; explanation?: Explanation & { page: number }; tree?: Tree;
       aligned_pages?: number[]; quiz_id?: string; count?: number; requested?: number | null; digest?: Digest
-      sheet_id?: string; version?: number }
-  | { type: 'phase'; phase: 'generate' | 'verify' | 'verify_failed' | 'profile' | 'profile_failed' | 'revise'; attempt?: number; message?: string }
+      sheet_id?: string; version?: number
+      import?: { id: string; title: string; summary: string; found: number; dropped: number; parts: number; model: string | null
+                 replaced: string[]
+                 studied: { topic: string; lecture: string | null; pages: number[] }[] }
+      profile?: { changes: Record<string, unknown>[]; skipped: string[] } | null }
+  | { type: 'phase'; phase: 'generate' | 'verify' | 'verify_failed' | 'profile' | 'profile_failed' | 'revise' | 'read' | 'merge'
+      attempt?: number; message?: string; part?: number; parts?: number }
   | { type: 'error'; message: string }
 
 export class ApiError extends Error {
@@ -437,6 +475,17 @@ export const api = {
   setMinimized: (cid: string, tid: string, minimized: boolean) =>
     req<{ ok: true }>('PATCH', `${c(cid)}/threads/${tid}`, { minimized }),
   profile: (folder: string) => req<Profile>('GET', `/api/library/profile?folder=${encodeURIComponent(folder)}`),
+  previewChat: (input: ChatInput) => req<ChatPreview>('POST', '/api/library/chat-import/preview', chatForm(input)),
+  matchChat: (folder: string, keys: string[]) => req<{ matches: ChatMatch[] }>('POST', '/api/library/chat-import/match', { folder, keys }),
+  importChat: (input: ChatInput, folder: string, ids: string[] | null, replace: string[] = []) => {
+    const fd = chatForm(input)
+    fd.append('folder', folder)
+    if (ids) fd.append('ids', JSON.stringify(ids))
+    if (replace.length) fd.append('replace', JSON.stringify(replace))
+    return req<{ job: JobInfo }>('POST', '/api/library/chat-import', fd)
+  },
+  deleteImport: (folder: string, iid: string) =>
+    req<Profile>('DELETE', `/api/library/profile/imports/${iid}?folder=${encodeURIComponent(folder)}`),
   organizeProfile: (folder: string) =>
     req<{ job: JobInfo }>('POST', `/api/library/profile/organize?folder=${encodeURIComponent(folder)}`),
   patchWeakPoint: (folder: string, wid: string, body: { status?: WeakStatus; concept?: string; summary?: string }) =>

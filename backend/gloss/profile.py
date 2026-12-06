@@ -37,7 +37,7 @@ MAX_ACTIVE = 15  # open + improving; above this the update prompt asks for mergi
 MAX_EVIDENCE = 8  # kept per weak point; older ones only add to `extra_evidence`
 MAX_RESOLVED_NAMES = 20  # resolved items go into prompts by name only, so a concept that comes back keeps its id
 RIGHTS_TO_IMPROVE = 2  # open -> improving after this many right quiz answers in a row
-AUTO_TRIGGERS = ("digest", "organize", "quiz", "mark")
+AUTO_TRIGGERS = ("digest", "organize", "quiz", "mark", "import")
 RELEVANT_LIMIT, RELEVANT_CHARS = 3, 300  # §15.5.1: at most this many weak points, about this much text
 RELEVANT_HEAD = ("## 学生之前卡住过的地方（学习档案）\n\n"
                  "只有这一页的内容**确实相关**时才联系它们，一页最多提一次；不相关就完全不提，"
@@ -70,7 +70,13 @@ def _v0_to_v1(conn: sqlite3.Connection) -> None:
             conn.execute(stmt)
 
 
-MIGRATIONS = [_v0_to_v1]
+def _v1_to_v2(conn: sqlite3.Connection) -> None:
+    # M15 (§18): chats imported from other AI apps; their claims are `chat` evidence with ref = the import id.
+    conn.execute("CREATE TABLE imports (id TEXT PRIMARY KEY, n INTEGER, title TEXT, source TEXT, conversations INTEGER, "
+                 "summary TEXT, data TEXT, transcript TEXT, model TEXT, created_at TEXT)")
+
+
+MIGRATIONS = [_v0_to_v1, _v1_to_v2]
 _EV_COLS = ("kind", "lecture", "page", "ref", "polarity", "note")
 
 
@@ -91,7 +97,8 @@ class ProfileStore:
     def _conn(self, write: bool = False) -> Iterator[sqlite3.Connection]:
         if not write and not self.path.exists():
             conn = sqlite3.connect(":memory:")
-            _v0_to_v1(conn)
+            for m in MIGRATIONS:
+                m(conn)
         elif not write:
             conn = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
         else:
@@ -134,6 +141,57 @@ class ProfileStore:
                              (limit,)).fetchall()
         return [{"id": i, "trigger": t, "changes": json.loads(ch), "undone": bool(u), "created_at": at}
                 for i, t, ch, u, at in rows]
+
+    def imports(self) -> list[dict[str, Any]]:
+        """Imported chats (§18), newest first, without the transcript."""
+        with self._conn() as c:
+            if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'imports'").fetchone():
+                return []  # a v1 file opened read-only
+            rows = c.execute("SELECT id, title, source, conversations, summary, data, model, created_at FROM imports "
+                             "ORDER BY n DESC").fetchall()
+        return [{"id": i, "title": t, "source": src, "conversations": n, "summary": sm, "data": json.loads(d or "{}"),
+                 "model": m, "created_at": at} for i, t, src, n, sm, d, m, at in rows]
+
+    def transcripts(self) -> dict[str, str]:
+        """Each import's transcript, to recognize the same chat imported again (§18.10)."""
+        with self._conn() as c:
+            if not c.execute("SELECT 1 FROM sqlite_master WHERE name = 'imports'").fetchone():
+                return {}
+            return dict(c.execute("SELECT id, transcript FROM imports").fetchall())
+
+    def add_import(self, *, title: str, source: str, conversations: int, summary: str, data: dict,
+                   transcript: str, model: str | None) -> str:
+        with self._lock, self._conn(write=True) as c:
+            c.execute("BEGIN IMMEDIATE")
+            nxt = int((c.execute("SELECT value FROM meta WHERE key = 'next_import'").fetchone() or ["1"])[0])
+            c.execute("INSERT INTO meta VALUES ('next_import', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                      (str(nxt + 1),))
+            iid = f"I{nxt}"  # never reused
+            c.execute("INSERT INTO imports VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                      (iid, nxt, title, source, conversations, summary, json.dumps(data, ensure_ascii=False),
+                       transcript, model, now()))
+            c.execute("COMMIT")
+        return iid
+
+    def delete_import(self, iid: str, trigger: str = "manual") -> None:
+        """Remove an imported chat and the evidence it gave. Weak points left with no evidence at all (only
+        this import supported them) go too, unless the student set their status by hand (pinned).
+        `trigger` is "import" when a new import of the same chat replaces it (§18.10)."""
+        with self.change(trigger) as ed:
+            if not ed.c.execute("SELECT 1 FROM imports WHERE id = ?", (iid,)).fetchone():
+                raise ProfileError("no such import")
+            touched = [r[0] for r in ed.c.execute(
+                "SELECT DISTINCT wp_id FROM evidence WHERE kind = 'chat' AND ref = ?", (iid,))]
+            n = ed.c.execute("DELETE FROM evidence WHERE kind = 'chat' AND ref = ?", (iid,)).rowcount
+            ed.c.execute("DELETE FROM pending WHERE kind = 'chat' AND ref = ?", (iid,))
+            ed.c.execute("DELETE FROM imports WHERE id = ?", (iid,))
+            ed.changes.append({"op": "delete_import", "id": iid, "evidence": n})
+            for wid in touched:
+                orphan = not ed.c.execute("SELECT 1 FROM evidence WHERE wp_id = ?", (wid,)).fetchone()
+                wp = ed.get(wid)
+                if orphan and wp and not wp["pinned"] and not ed.c.execute(
+                        "SELECT extra_evidence FROM weak_points WHERE id = ?", (wid,)).fetchone()[0]:
+                    ed.delete(wid)
 
     # --- writing: everything goes through `change`, which snapshots for undo and logs a revision ---
 
@@ -282,6 +340,8 @@ def apply_rules(ed: Editor, wid: str, ev: dict[str, Any]) -> None:
             ed.set_status(wid, "improving", "quiz answered right twice")
         elif ev["kind"] == "thread":  # marked "got it"
             ed.set_status(wid, "improving", "marked understood")
+        elif ev["kind"] == "chat":  # understood in an imported chat (§18): not yet shown in Gloss
+            ed.set_status(wid, "improving", "understood in an earlier chat")
     elif wp["status"] == "improving":
         ed.set_status(wid, "resolved", ev.get("note", ""))
 
@@ -324,6 +384,10 @@ def on_mark(folder: Path, course_id: str, page: int, thread_id: str, understood:
 # --- A: Claude organizes (§15.4.2 A) -----------------------------------------------------------------
 
 _EVS = {"type": "array", "items": {"type": "string"}}
+FINDINGS_TITLES = {
+    "digest": "刚完成的一讲总结",
+    "chat": "学生之前在别的 AI 应用里学习的对话（导入的；括号里是学生的原话）",
+}
 OPS_SCHEMA = {
     "type": "object",
     "properties": {"ops": {"type": "array", "items": {
@@ -382,13 +446,21 @@ def apply_ops(ed: Editor, ops: list[Any], bundles: dict[str, list[dict]], pendin
             new = ed.add(str(op["concept"]).strip(), str(op.get("summary", "")).strip())
             for e in evs:
                 ed.attach(new, e)
+            good = next((e for e in evs if e["kind"] == "chat" and e["polarity"] < 0), None)
+            if good:  # stuck earlier in the chat, understood later: one step, open -> improving
+                apply_rules(ed, new, good)
         elif kind == "attach":
             evs = evidence(op.get("evidence"))
             if not ed.get(wid) or not evs:
                 skipped.append(f"#{i} attach: unknown id {wid} or no evidence")
                 continue
             new = [e for e in evs if ed.attach(wid, e)]
+            chat_moved = False
             for e in new:
+                if e["kind"] == "chat":  # one import moves a weak point at most one step
+                    if chat_moved:
+                        continue
+                    chat_moved = True
                 apply_rules(ed, wid, e)
             if new:
                 ed.changes.append({"op": "attach", "id": wid, "n": len(new)})
@@ -505,7 +577,8 @@ class Profiler:
         j = self.tutor.jobs.get(self.job_id(folder))
         return j if j and not j.finished else None
 
-    async def update(self, job: Job, folder: Path, trigger: str, found: list[dict[str, Any]]) -> dict[str, Any]:
+    async def update(self, job: Job, folder: Path, trigger: str, found: list[dict[str, Any]],
+                     source: str = "digest") -> dict[str, Any]:
         """Update A: one Claude call over current weak points + `found` (summary findings) + pending evidence."""
         store = ProfileStore(folder)
         current = store.weak_points(ACTIVE)
@@ -516,14 +589,17 @@ class Profiler:
         lines = []
         for f in found:
             known = f"（总结认为它就是 {f['known']}）" if f.get("known") else ""
-            pages = "、".join(sorted({f"第 {e['page']} 页" for e in f["evidence"]}))
-            lines.append(f"- {f['handle']} [{f['kind']}] {f['text']}{known}：{f['why'] or ''}（{pages}）")
-        pend_lines = [f"- {h} 第 {p['page']} 页：{p['note']}" for h, p in p_handles.items()]
+            pages = "、".join(sorted({f"第 {e['page']} 页" for e in f["evidence"] if e["page"]}))
+            notes = "；".join(e["note"] for e in f["evidence"] if e["kind"] == "chat")
+            where = "、".join(x for x in (pages, notes) if x) or "没有对应的页"
+            lines.append(f"- {f['handle']} [{f['kind']}] {f['text']}{known}：{f['why'] or ''}（{where}）")
+        pend_lines = [f"- {h} {'第 ' + str(p['page']) + ' 页' if p['page'] else '导入的对话'}：{p['note']}"
+                      for h, p in p_handles.items()]
         over = len(current) > MAX_ACTIVE
         prompt = self.tutor.prompts.render(
             "update-profile", language=self.tutor.language,
             current=weak_points_text(current) or "（还没有未解决的薄弱点）", resolved=resolved_names(store),
-            findings="\n".join(lines), pending="\n".join(pend_lines),
+            findings="\n".join(lines), pending="\n".join(pend_lines), findings_title=FINDINGS_TITLES[source],
             limit=(f"现在有 {len(current)} 条未解决的薄弱点，超过了 {MAX_ACTIVE} 条。**先用 merge 合并相近的概念**，"
                    "再处理新的证据；新加的条目要尽量少。") if over else f"未解决的薄弱点最多 {MAX_ACTIVE} 条。")
         done = await self.tutor._stream(job, prompt, [], None, self.tutor.prompts.role(), json_schema=OPS_SCHEMA,

@@ -77,6 +77,7 @@ outline = ""   # mind map and transcript alignment
 explain = ""   # slide explanations
 qa = ""        # questions and follow-ups
 digest = ""    # lecture summaries and study-profile updates (older name: digest_model)
+import = ""    # reading imported study chats (§18), chunk by chunk; empty: "haiku" for Claude, else `model`
 quiz = ""      # quiz generation and checking (older name: quiz_model)
 
 # --- Compatible endpoints (DESIGN.md §6.3) ----------------------------------------------------------------

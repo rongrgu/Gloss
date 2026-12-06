@@ -1,4 +1,4 @@
-<!-- 更新整门课的学习档案（DESIGN.md §15.4.2 A）。输入都在这条消息里，不用工具；输出受 JSON schema 约束。可用变量：{{language}} {{current}} {{resolved}} {{findings}} {{pending}} {{limit}} -->
+<!-- 更新整门课的学习档案（DESIGN.md §15.4.2 A）。输入都在这条消息里，不用工具；输出受 JSON schema 约束。可用变量：{{language}} {{current}} {{resolved}} {{findings}} {{findings_title}} {{pending}} {{limit}} -->
 你在维护一个学生这门课的**学习档案**：按概念记录学生还没弄懂的地方（薄弱点）。下面是现在的档案，以及刚得到的新证据。请输出一组操作来更新档案。
 
 **输出语言：{{language}}。** 新的或改过的 `concept`、`summary`、`reason` 都用 {{language}}。
@@ -13,7 +13,7 @@
 
 {{resolved}}
 
-## 新证据：刚完成的一讲总结
+## 新证据：{{findings_title}}
 
 （F 开头的编号。`weak` / `open` 说明学生还不会，`understood` 说明学生弄懂了。）
 

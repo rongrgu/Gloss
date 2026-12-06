@@ -633,7 +633,21 @@ button,input,textarea{font:inherit;color:inherit}
 .home-side > .quizzes{flex:1 1 0;min-height:160px}
 .home-side > .catchup{overflow:auto}
 .home-one{display:contents}
-.lib-foot{display:flex;justify-content:flex-end;flex:none}
+.lib-foot{display:flex;justify-content:flex-end;flex:none;gap:4px;flex-wrap:wrap}
+/* "Import earlier study chats" (§18) */
+.dialog.chat-import{width:min(560px,100%);overflow-y:auto}
+.chat-import .field > .btn{align-self:flex-start}
+.chat-import .inline{align-items:center;justify-content:space-between}
+.chat-import .field > input{min-height:36px;border:1px solid var(--line);border-radius:9px;padding:6px 10px;background:var(--desk)}
+.chat-list{list-style:none;margin:0;padding:0;max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:9px}
+.chat-list li{padding:7px 10px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
+.chat-list li:last-child{border-bottom:0}
+.chat-list label{display:flex;align-items:baseline;gap:8px;cursor:pointer}
+.chat-title{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-preview{font-size:12.5px;color:var(--muted);padding-left:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-summary{font-size:14px}
+.chat-replace{display:flex;gap:8px;align-items:baseline;font-size:13.5px;cursor:pointer}
+.chat-studied{margin:0;padding-left:20px;font-size:14px}
 .dialog .inline{display:flex;gap:8px}
 .dialog .inline input{flex:1;min-width:0;min-height:38px;border:1px solid var(--line);border-radius:9px;padding:6px 10px;background:var(--desk)}
 @media (max-width: 900px){
