@@ -16,6 +16,7 @@ import { useSwipePages } from './swipe'
 import { useSlideZoom } from './zoom'
 import { useToast } from './toast'
 import { useSlide, type ExplainState } from './useSlide'
+import { useQuoteMarks } from './quoteMarks'
 
 const isNarrow = () => window.matchMedia('(max-width:760px)').matches
 
@@ -122,6 +123,19 @@ export default function Workspace({ course, page, thread, onCourseChanged }: {
   useSwipePages(paneRef, stageRef, onSwipe, zoom.isZoomed)
 
   const front = (tid: string) => setZ((cur) => ({ top: cur.top + 1, of: { ...cur.of, [tid]: cur.top + 1 } }))
+
+  // Passages of the explanation that were asked about: a yellow underline, like a link, that opens the question (§9.2)
+  const quoted = useMemo(() => s.threads.filter((t) => t.quote).map((t) => ({ id: t.id, quote: t.quote! })), [s.threads])
+  const explained = s.explain.status === 'done' ? s.explain.explanation.content : ''
+  const qmarks = useQuoteMarks(explainBody, quoted, explained)
+  const [overMark, setOverMark] = useState(false)
+  const openThread = (tid: string) => { s.setMinimized(tid, false); front(tid) }
+  const onExplainClick = (e: React.MouseEvent) => {
+    const sel = document.getSelection()
+    if (sel && !sel.isCollapsed) return // finishing a selection, not following a link
+    const tid = qmarks.hit(e.clientX, e.clientY)
+    if (tid) openThread(tid)
+  }
 
   // A summary link names a question: once this page's questions are loaded, open it on top, once.
   const opened = useRef<string | null>(null)
@@ -230,8 +244,24 @@ export default function Workspace({ course, page, thread, onCourseChanged }: {
             <div className="pbody">
               {showSpan && s.slide?.transcript_span && <div className="span">{s.slide.transcript_span}</div>}
               {blind && <p className="tip no-images" role="note">{m.noImagesHint(blind)}</p>}
-              <div className="explain-body" ref={explainBody} onMouseUp={onExplainMouseUp}>
+              <div className={'explain-body' + (overMark ? ' over-mark' : '')} ref={explainBody} onMouseUp={onExplainMouseUp}
+                onClick={onExplainClick}
+                onMouseMove={(e) => { const on = !!qmarks.hit(e.clientX, e.clientY); if (on !== overMark) setOverMark(on) }}
+                onMouseLeave={() => setOverMark(false)}>
                 <ExplainBody st={s.explain} onGenerate={() => s.generate()} />
+                {explained && qmarks.marks.length > 0 && (
+                  <div className="qmarks" aria-hidden="true">
+                    {qmarks.marks.flatMap((mk) => {
+                      const t = s.threads.find((x) => x.id === mk.id)
+                      const open = !!t && !t.minimized
+                      return mk.rects.map((r, i) => (
+                        <span key={mk.id + i} className={'qmark' + (open ? ' open' : '')} title={t ? titleOf(t, m.newQuestion) : undefined}
+                          style={{ left: r.left, top: r.top + r.height - 2, width: r.width }}
+                          onClick={(e) => { e.stopPropagation(); openThread(mk.id) }} />
+                      ))
+                    })}
+                  </div>
+                )}
               </div>
               {s.threads.some((t) => t.quote) && (
                 <div className="qchips" aria-label={m.explainQuestions}>

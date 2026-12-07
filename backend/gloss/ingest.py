@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pymupdf
 
-from .store import Course, Slide
+from .store import Course, Slide, junk_title
 
 SOURCE_ASSET = "source.pdf"
 DEFAULT_LONG_SIDE = 1600  # px; rendered slide images
@@ -44,7 +44,7 @@ def ingest_pdf(
 
     course.put_asset(SOURCE_ASSET, "application/pdf", data)
     course.replace_slides(slides)
-    if not course.title and pdf_title:
+    if not course.title and pdf_title and not junk_title(pdf_title):
         course.set_meta("title", pdf_title)
     return len(slides)
 

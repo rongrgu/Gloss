@@ -38,6 +38,49 @@ def test_seed_workspace_keeps_user_edits(tmp_path):
     assert (dst / "prompts" / "a.md").read_text() == "my edit"
 
 
+def test_seed_workspace_upgrades_unedited_prompts(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    from gloss import config
+    src, dst = tmp_path / "src", tmp_path / "dst"
+    (src / "prompts").mkdir(parents=True)
+    (dst / "prompts").mkdir(parents=True)
+    released = tmp_path / "released.json"
+    released.write_text(json.dumps([hashlib.sha256(b"old a").hexdigest()]))
+    monkeypatch.setattr(config, "RELEASED", released)
+    # a workspace from before .seeded.json: a released version is replaced (old one kept), an edit is not
+    (dst / "prompts" / "a.md").write_text("old a")
+    (dst / "prompts" / "b.md").write_text("my b")
+    (src / "prompts" / "a.md").write_text("new a")
+    (src / "prompts" / "b.md").write_text("new b")
+    (src / "prompts" / "c.md").write_text("new c")
+    seed_workspace(src, dst)
+    assert (dst / "prompts/a.md").read_text() == "new a" and (dst / ".previous/prompts/a.md").read_text() == "old a"
+    assert (dst / "prompts/b.md").read_text() == "my b" and (dst / "prompts/c.md").read_text() == "new c"
+    # next upgrade: decided by what Gloss wrote last time
+    (src / "prompts" / "a.md").write_text("newer a")
+    (src / "prompts" / "b.md").write_text("newer b")
+    (src / "prompts" / "c.md").write_text("newer c")
+    (dst / "prompts" / "c.md").write_text("my c")
+    seed_workspace(src, dst)
+    assert (dst / "prompts/a.md").read_text() == "newer a"
+    assert (dst / "prompts/b.md").read_text() == "my b" and (dst / "prompts/c.md").read_text() == "my c"
+
+
+def test_released_prompts_cover_the_current_ones():
+    """Release checklist: the current prompts must be in released_prompts.json, so a workspace seeded by this
+    version without .seeded.json (it can't happen now, but cheap insurance) still upgrades."""
+    import hashlib
+    import json
+
+    from gloss.config import RELEASED, REPO_WORKSPACE
+    known = set(json.loads(RELEASED.read_text()))
+    missing = [f.name for f in REPO_WORKSPACE.rglob("*.md")
+               if "courses" not in f.parts and hashlib.sha256(f.read_bytes()).hexdigest() not in known]
+    assert not missing, f"run scripts/released_prompts.py: {missing}"
+
+
 def test_doctor_api_provider(monkeypatch, tmp_path):
     from gloss.config import Config
     from gloss.doctor import run_checks

@@ -34,6 +34,8 @@ from .folders import EPSILON, LECTURE_SUFFIX, LECTURE_SUFFIXES, FolderError, Fol
 from .i18n import LANGUAGE_FOR, Prefs
 from .ingest import IngestError, create_course
 from .convert import SLIDE_SUFFIXES, ConvertError, to_pdf
+from . import repo_import
+from .repo_import import RepoCache, RepoError
 from .jobs import JobManager
 from .quiz import TYPES, QuizMaker, QuizStore, all_quizzes
 from .digest import Digester, digest_dict
@@ -166,6 +168,18 @@ class Library:
 
 class OpenBody(BaseModel):
     path: str
+
+
+class RepoFetchBody(BaseModel):
+    url: str = Field(max_length=2000)
+    folder: str = ""  # for an organisation link: which repos already have a lecture here
+
+
+class RepoImportBody(BaseModel):
+    token: str
+    files: list[str] = Field(min_length=1, max_length=2000)  # in reading order
+    folder: str = ""
+    title: str | None = Field(None, max_length=200)
 
 
 class AskBody(BaseModel):
@@ -347,12 +361,14 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
     importer = ChatImporter(profiler, config.library, model=config.model_for("digest"), read_model=config.model_for("import"))
     if config.use_profile:
         tutor.weak_points = profiler.relevant
+    repos = RepoCache()  # fetched repos waiting for the student to pick files (§20)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         yield
         await jobs.shutdown()
         library.close_all()
+        repos.clear()
 
     app = FastAPI(title="Gloss", lifespan=lifespan)
     app.state.library, app.state.jobs, app.state.tutor = library, jobs, tutor
@@ -478,6 +494,10 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
     async def folder_error(request: Request, e: FolderError):
         return JSONResponse({"detail": str(e)}, status_code=e.status)
 
+    @app.exception_handler(RepoError)
+    async def repo_error(request: Request, e: RepoError):
+        return JSONResponse({"detail": str(e)}, status_code=e.status)
+
     def summary(c: Course) -> dict[str, Any]:
         d = course_summary(c, jobs)
         parent = c.path.resolve().parent
@@ -553,6 +573,20 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
         close_under(folders.resolve(body.path))
         src, dst = folders.rename(body.path, body.name)
         library.moved(src, dst)
+        if dst.is_file() and dst.suffix in LECTURE_SUFFIXES:
+            # renaming a lecture renames it in the list too: the shown title is the file's own, not the file name
+            title = body.name.strip()
+            for suf in LECTURE_SUFFIXES:
+                title = title.removesuffix(suf)
+            conn = sqlite3.connect(dst)
+            try:
+                conn.execute("INSERT INTO meta (key, value) VALUES ('title', ?) "
+                             "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (title.strip(),))
+                conn.commit()
+            except sqlite3.Error:
+                pass  # not readable as a Gloss file: the file name changed, nothing else to do
+            finally:
+                conn.close()
         return {"path": folders.rel(dst)}
 
     @app.post("/api/library/move")
@@ -927,6 +961,48 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
                 course = create_course(pdf, out, title=title or None)
             except IngestError as e:
                 raise HTTPException(422, str(e)) from e
+        return summary(opened(library.add(course)))
+
+    # --- a GitHub repository as a lecture (§20) ---
+
+    def norm_repo_url(u: str) -> str:
+        try:
+            r = repo_import.parse_github(u)
+            return f"{r.owner}/{r.repo}".lower()
+        except RepoError:
+            return u.lower()
+
+    @app.post("/api/courses/repo/fetch")
+    async def repo_fetch(body: RepoFetchBody):
+        """A repo link: clone / download it and list the files worth reading, with a default pick.
+        An organisation or user link: list its repositories, marking those already imported into `folder`."""
+        if owner := repo_import.parse_owner(body.url):
+            found = await asyncio.to_thread(repo_import.list_repos, owner)
+            here = {norm_repo_url(info.get("source_url") or "")
+                    for _, info in folders.lectures(folders.folder(body.folder)) if info.get("source_url")}
+            return {"kind": "owner", "owner": owner,
+                    "repos": [{**r, "imported": norm_repo_url(r.get("html_url") or "") in here} for r in found]}
+        return {"kind": "repo", **repo_import.listing(await asyncio.to_thread(repos.fetch, body.url))}
+
+    @app.post("/api/courses/repo/import")
+    async def repo_import_files(body: RepoImportBody):
+        item = repos.get(body.token)
+        known = {f.path for f in item.files}
+        if unknown := [f for f in body.files if f not in known]:
+            raise HTTPException(422, f"not in the listing: {unknown[0]}")
+        title = (body.title or "").strip() or item.title
+        pdf = await asyncio.to_thread(repo_import.render, item.root, body.files, title)
+        out = library.new_path(title.replace(" / ", " - "), folders.folder(body.folder))
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "repo.pdf"
+            src.write_bytes(pdf)
+            try:
+                course = create_course(src, out, title=title)
+            except IngestError as e:
+                raise HTTPException(422, str(e)) from e
+        for k, v in (("source_kind", "repo"), ("source_url", item.url), ("source_commit", item.commit or "")):
+            course.set_meta(k, v)
+        repos.drop(body.token)
         return summary(opened(library.add(course)))
 
     @app.post("/api/courses/upload")

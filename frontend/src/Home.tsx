@@ -8,6 +8,7 @@ import { CatchUp } from './CatchUp'
 import { QuizPanel } from './QuizPanel'
 import { ProfilePanel } from './ProfilePanel'
 import { ImportChatDialog } from './ImportChat'
+import { ImportRepoDialog } from './ImportRepo'
 import { go, href, rememberPath } from './route'
 
 type Drag = { path: string; kind: 'lecture' | 'folder' }
@@ -30,6 +31,7 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
   const [over, setOver] = useState(false)
   const [opening, setOpening] = useState(false) // the "open a Gloss file" dialog
   const [importing, setImporting] = useState(false) // the "import earlier study chats" dialog (§18)
+  const [fromRepo, setFromRepo] = useState(false) // the "from GitHub" dialog (§20)
   const [moving, setMoving] = useState<{ path: string; name: string } | null>(null)
   const [target, setTarget] = useState<string | null>(null) // 'folder:<path>' | 'at:<index>'
   const drag = useRef<Drag | null>(null)
@@ -252,6 +254,7 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
             <input ref={examRef} type="file" multiple hidden
               accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
               onChange={(e) => { importExams(e.target.files); e.target.value = '' }} />
+            {!fresh && <button className="btn" disabled={!!busy} onClick={() => setFromRepo(true)}>{t.repoImport}</button>}
             {!fresh && <button className="btn primary" disabled={!!busy} onClick={() => fileRef.current?.click()}>{t.importPdf}</button>}
             <input ref={fileRef} type="file" multiple hidden
               accept="application/pdf,.pdf,.pptx,.ppt,.odp,application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -311,7 +314,7 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
                       { label: t.moveUp, disabled: i === 0, onClick: () => reorder(l.path, lectures[i - 1].path) },
                       { label: t.moveDown, disabled: i === lectures.length - 1,
                         onClick: () => reorder(l.path, lectures[i + 2]?.path ?? null) },
-                      { label: t.rename, onClick: () => rename(l.path, l.path.split('/').pop()!.replace(/\.(gls|gloss)$/, '')) },
+                      { label: t.rename, onClick: () => rename(l.path, l.title || l.path.split('/').pop()!.replace(/\.(gls|gloss)$/, '')) },
                       { label: t.moveTo, onClick: () => setMoving({ path: l.path, name: l.title }) },
                       { label: t.deleteLecture, disabled: !!busy, onClick: () => deleteLecture(l.path, l.title || l.path) },
                     ]} />
@@ -361,6 +364,8 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
 
         {error && <p className="err" role="alert">{error}</p>}
       </main>
+      {fromRepo && <ImportRepoDialog folder={folder} onClose={() => { setFromRepo(false); reload() }}
+        onImported={(c) => { setFromRepo(false); onOpen(c) }} />}
       {importing && <ImportChatDialog folder={folder} onClose={() => { setImporting(false); reload() }} />}
       {opening && <OpenFileDialog folder={folder} onClose={() => setOpening(false)}
         onOpened={(c) => { setOpening(false); onOpen(c) }} />}
