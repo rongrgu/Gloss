@@ -9,6 +9,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from .convert import find_soffice
 from .config import Config, config_path
 from .providers.adapters.codex import find_codex
 from .providers.claude_cli import clean_env, find_claude
@@ -228,6 +229,12 @@ def run_checks(cfg: Config | None = None, live: bool = False) -> list[Check]:
         except Exception as e:  # noqa: BLE001
             checks.append(Check("fail", "config", str(e)))
             cfg = Config()
+
+    soffice = find_soffice()
+    checks.append(Check("ok", "PowerPoint import", f"LibreOffice at {soffice}") if soffice else
+                  Check("warn", "PowerPoint import", "LibreOffice not found: .pptx slides can't be imported (PDF "
+                                                     "works). Install it from https://www.libreoffice.org "
+                                                     "(Mac: brew install --cask libreoffice)."))
 
     if os.environ.get("ANTHROPIC_API_KEY"):
         checks.append(Check("warn", "ANTHROPIC_API_KEY",

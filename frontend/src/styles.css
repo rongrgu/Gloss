@@ -261,6 +261,10 @@ button,input,textarea{font:inherit;color:inherit}
 .md blockquote{margin:0 0 .9em;padding-left:12px;border-left:3px solid var(--line-strong);color:var(--muted)}
 .md table{border-collapse:collapse;margin:0 0 .9em}
 .md th,.md td{border:1px solid var(--line);padding:4px 8px}
+.md .md-table{overflow-x:auto;margin:0 0 .9em}
+.md .md-table table{margin:0;font-size:.94em;line-height:1.45}
+.md th{background:var(--desk);font-family:var(--ui);font-weight:600;text-align:left}
+.md td,.md th{vertical-align:top}
 .md .katex-display{overflow-x:auto;overflow-y:hidden;padding:2px 0}
 .ma.md{white-space:normal}
 .ma.streaming>*:last-child::after{content:"▍";color:var(--accent);margin-left:2px}
@@ -657,3 +661,10 @@ button,input,textarea{font:inherit;color:inherit}
   .home-cols .card-body{overflow:visible}
 }
 .no-images{font-size:12.5px;color:var(--muted);margin:0 0 8px;padding:6px 10px;border-left:3px solid var(--line-strong);background:var(--desk)}
+/* question boxes move by their header (Floats.tsx Popup); narrow screens keep the fixed sheet */
+@media (min-width:761px){
+  .pop [data-drag]{cursor:grab;user-select:none;touch-action:none}
+  .pop.dragging,.pop.dragging [data-drag]{cursor:grabbing}
+  .pop [data-drag] :is(button,input,img){cursor:auto}
+  .pop [data-drag] button{cursor:pointer}
+}

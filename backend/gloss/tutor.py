@@ -41,8 +41,17 @@ TREE_SCHEMA = {
                 "required": ["title", "summary", "slides"],
             },
         },
+        # pages that need no explanation (dividers, agenda, logistics…): not explained until asked (§5.2)
+        "skip": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"page": {"type": "integer"}, "reason": {"type": "string"}},
+                "required": ["page", "reason"],
+            },
+        },
     },
-    "required": ["title", "children"],
+    "required": ["title", "children", "skip"],
 }
 log = logging.getLogger(__name__)
 SLIDE_TEXT_LIMIT = 1500  # chars per slide sent for tree building
@@ -600,7 +609,23 @@ def repair_tree(data: Any, n: int, fallback_title: str = "", locale: str = i18n.
         "title": str(data.get("title") or fallback_title).strip(),
         "subtitle": str(data.get("subtitle") or "").strip(),
         "children": topics,
+        "skip": repair_skip(data.get("skip"), n),
     }
+
+
+SKIP_REASON_MAX = 60
+
+
+def repair_skip(items: Any, n: int) -> list[dict]:
+    """Pages marked as needing no explanation: valid page numbers only, once each, in page order.
+    Never every page: that is a model mistake, not a deck of dividers."""
+    out: dict[int, str] = {}
+    for x in items if isinstance(items, list) else []:
+        if isinstance(x, dict) and isinstance(x.get("page"), int) and 1 <= x["page"] <= n and x["page"] not in out:
+            out[x["page"]] = str(x.get("reason") or "").strip()[:SKIP_REASON_MAX]
+    if n > 1 and len(out) >= n:
+        return []
+    return [{"page": p, "reason": out[p]} for p in sorted(out)]
 
 
 def _text(course: Course, page: int) -> str:

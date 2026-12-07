@@ -22,6 +22,7 @@ export function describeTool(target: string, t: Messages): string {
 export type ExplainState =
   | { status: 'none' }
   | { status: 'waiting' } // will auto-generate if the user stays on the page
+  | { status: 'skip'; reason: string } // the mind map marked it as needing no explanation: only on request
   | { status: 'queued' | 'running'; text: string }
   | { status: 'done'; explanation: Explanation }
   | { status: 'error'; error: string }
@@ -33,7 +34,7 @@ const AUTO_EXPLAIN_DELAY = 1200 // ms on a page before its explanation is genera
  * Jobs keep running on the server when we navigate away; on return, `answer_jobs` /
  * `explanation_job` from the slide endpoint let us pick their streams back up.
  */
-export function useSlide(cid: string, page: number, onCourseChanged: () => void) {
+export function useSlide(cid: string, page: number, onCourseChanged: () => void, skip: string | null = null) {
   const [slide, setSlide] = useState<SlideData | null>(null)
   const [threads, setThreads] = useState<Thread[]>([])
   const [streams, setStreams] = useState<Record<string, AnswerStream>>({})
@@ -120,6 +121,7 @@ export function useSlide(cid: string, page: number, onCourseChanged: () => void)
       for (const j of s.answer_jobs) if (j.thread_id) followAnswer(j, j.thread_id)
       if (s.explanation) setExplain({ status: 'done', explanation: s.explanation })
       else if (s.explanation_job) followExplain(s.explanation_job)
+      else if (skip !== null) setExplain({ status: 'skip', reason: skip })
       else {
         setExplain({ status: 'waiting' })
         timer = window.setTimeout(() => !ctrl.signal.aborted && generate(), AUTO_EXPLAIN_DELAY)
@@ -129,7 +131,7 @@ export function useSlide(cid: string, page: number, onCourseChanged: () => void)
       ctrl.abort()
       clearTimeout(timer)
     }
-  }, [cid, page, followAnswer, followExplain, generate])
+  }, [cid, page, followAnswer, followExplain, generate, skip])
 
   const ask = useCallback(async (anchor: { rect: Rect } | { quote: string }, question: string) => {
     const r = await api.ask(cid, page, anchor, question)

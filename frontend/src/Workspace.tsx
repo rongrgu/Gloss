@@ -34,7 +34,9 @@ export default function Workspace({ course, page, thread, onCourseChanged }: {
     if (!valid) go({ name: 'slide', cid, page: clamp(page || 1, 1, pageCount) }, true)
   }, [valid, cid, page, pageCount])
 
-  const s = useSlide(cid, valid ? page : 1, onCourseChanged)
+  const shown = valid ? page : 1
+  const skipped = course.tree?.skip?.find((x) => x.page === shown)
+  const s = useSlide(cid, shown, onCourseChanged, skipped ? skipped.reason : null)
   const [layout, setLayoutState] = useState<Layout>(DEFAULT_LAYOUT)
   const [sel, setSel] = useState<Sel | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -309,6 +311,13 @@ function ExplainBody({ st, onGenerate }: { st: ExplainState; onGenerate: () => v
       return st.text ? <Markdown className="streaming" text={st.text} /> : <p className="loading">{m.explainRunning}</p>
     case 'error':
       return <div className="merr" role="alert"><span>{m.explainFailed}{st.error}</span><button className="btn" onClick={onGenerate}>{m.retry}</button></div>
+    case 'skip':
+      return (
+        <div className="empty">
+          <span>{m.explainSkip(st.reason)}</span>
+          <button className="btn" onClick={onGenerate}>{m.explainGenerate}</button>
+        </div>
+      )
     default:
       return (
         <div className="empty">
