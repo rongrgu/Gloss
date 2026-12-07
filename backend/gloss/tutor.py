@@ -59,7 +59,7 @@ COVER_FRACTION = 0.3  # a text block counts as selected if this much of it is in
 
 
 # Variables that are a whole optional section: empty means the section is absent, not "（无）".
-OPTIONAL = {"weak_points", "past_exam", "exams_hint", "instructions", "selection"}  # empty: the section and its line disappear
+OPTIONAL = {"weak_points", "material", "past_exam", "exams_hint", "instructions", "selection"}  # empty: the section and its line disappear
 
 
 @dataclass
@@ -227,6 +227,7 @@ class Tutor:
                 transcript=course.get_slide(page).transcript_span,
                 language=self.language,
                 weak_points=self.weak_points(course, page),
+                material=self._material(course),
             )
             scratch = Scratch(self.workspace, course)
             done = await self._stream(job, prompt, [scratch.slide(page)], session=None, system=self.prompts.role(),
@@ -302,6 +303,12 @@ class Tutor:
             job.emit({"type": "done", "aligned_pages": sorted(spans), "segments": len(segs)})
 
         return self.jobs.submit(f"{course.id}:align", "align", None, run)
+
+    def _material(self, course: Course) -> str:
+        """What kind of material this lecture is, when it's not slides (a GitHub repo, §20)."""
+        if course.get_meta("source_kind") == "repo":
+            return self.prompts.render("explain-repo", url=course.get_meta("source_url") or "")
+        return ""
 
     def _outline(self, course: Course) -> str:
         tree = course.get_tree()

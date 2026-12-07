@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import schema
+from .store import junk_title
 
 LECTURE_SUFFIX = ".gls"  # new lectures
 LECTURE_SUFFIXES = (".gls", ".gloss")  # .gloss: files made before 0.4, used as they are
@@ -47,7 +48,8 @@ def clean_name(name: str) -> str:
 def peek(path: Path) -> dict[str, Any]:
     """Lecture info for listings, read-only (no migrate, no writes; safe while the app has it open)."""
     info: dict[str, Any] = {"title": path.stem, "slide_count": 0, "questions": 0, "course_id": None,
-                            "sort_key": None, "error": None, "status": "new", "new_since_digest": None}
+                            "sort_key": None, "error": None, "status": "new", "new_since_digest": None,
+                            "source_url": None}
     try:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     except sqlite3.Error as e:
@@ -56,8 +58,10 @@ def peek(path: Path) -> dict[str, Any]:
         meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
         if int(meta.get("schema_version") or 0) > schema.SCHEMA_VERSION:
             info["error"] = "made by a newer Gloss"
-        info["title"] = meta.get("title") or path.stem
+        title = meta.get("title") or ""
+        info["title"] = path.stem if not title or junk_title(title) else title
         info["course_id"] = meta.get("course_id")
+        info["source_url"] = meta.get("source_url")  # a lecture imported from GitHub (§20)
         info["slide_count"] = conn.execute("SELECT COUNT(*) FROM slides").fetchone()[0]
         info["questions"] = conn.execute("SELECT COUNT(*) FROM threads").fetchone()[0]
         info["sort_key"] = sort_key(meta, path)

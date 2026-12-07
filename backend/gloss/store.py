@@ -7,6 +7,7 @@ threads; calls are serialized by a lock.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import uuid
@@ -18,6 +19,23 @@ from pathlib import Path
 from typing import Any
 
 from . import schema
+
+# Titles that exporters write into PDF metadata but that name nothing: PowerPoint's "Slide 1", "PowerPoint
+# Presentation", Word's "Microsoft Word - x.docx", a bare file name, "Untitled"…
+_JUNK_TITLE = re.compile(
+    r"^\s*(?:"
+    r"(?:slide|幻灯片|投影片|ppt\s*slide)\s*\d*"
+    r"|(?:microsoft\s+)?(?:powerpoint|ppt)(?:\s*(?:presentation|演示文稿|簡報|简报))?\s*\d*"
+    r"|(?:presentation|演示文稿|簡報|简报)\s*\d*"
+    r"|untitled.*|无标题.*|無標題.*|document\s*\d*|title"
+    r"|microsoft\s+(?:word|powerpoint|excel)\s*-.*"
+    r"|.*\.(?:pptx?|key|odp|docx?|pdf|tex|dvi)"
+    r"|[\W\d_]*"
+    r")\s*$", re.IGNORECASE)
+
+
+def junk_title(title: str) -> bool:
+    return bool(_JUNK_TITLE.match(title or ""))
 
 
 def now() -> str:
@@ -182,7 +200,8 @@ class Course:
 
     @property
     def title(self) -> str:
-        return self.get_meta("title") or ""
+        t = self.get_meta("title") or ""
+        return self.path.stem if t and junk_title(t) else t  # e.g. "Slide 1" from an older import: the file name
 
     @property
     def id(self) -> str:

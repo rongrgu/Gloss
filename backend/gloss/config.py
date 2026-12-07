@@ -9,6 +9,8 @@ Two ways to run Gloss:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import tomllib
@@ -46,15 +48,51 @@ def default_workspace() -> Path:
     return ws
 
 
+SEEDED = ".seeded.json"  # in the workspace: hash of each prompt as Gloss last wrote it
+RELEASED = PACKAGE_DIR / "released_prompts.json"  # hashes of every prompt version Gloss ever shipped
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
 def seed_workspace(src: Path, dst: Path) -> None:
-    """Copy runtime prompts into `dst`, adding missing files only (user edits win)."""
+    """Copy runtime prompts into `dst` and keep them current across upgrades. A file the user edited stays as it
+    is; one still as Gloss wrote it is replaced by the new version (the old one is kept under `.previous/`).
+    "As Gloss wrote it": its hash is the one recorded in `.seeded.json`, or, for a workspace from before that
+    file existed, the hash of some released version."""
     if not src.exists():
         return
-    for f in src.rglob("*.md"):
-        target = dst / f.relative_to(src)
-        if not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(f, target)
+    try:
+        seeded = json.loads((dst / SEEDED).read_text())
+    except (OSError, ValueError):
+        seeded = None
+    try:
+        released = set(json.loads(RELEASED.read_text()))
+    except (OSError, ValueError):
+        released = set()
+    record = {}
+    for f in sorted(src.rglob("*.md")):
+        rel = f.relative_to(src).as_posix()
+        target = dst / rel
+        data = f.read_bytes()
+        if target.exists():
+            cur = _sha(target.read_bytes())
+            ours = cur == seeded.get(rel) if seeded is not None and rel in seeded else cur in released
+            if cur == _sha(data) or not ours:
+                record[rel] = _sha(data) if cur == _sha(data) else (seeded or {}).get(rel, "")  # edited: stays edited
+                continue
+            backup = dst / ".previous" / rel
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(target, backup)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        record[rel] = _sha(data)
+    try:
+        dst.mkdir(parents=True, exist_ok=True)
+        (dst / SEEDED).write_text(json.dumps(record, indent=1) + "\n")
+    except OSError:
+        pass
 
 
 PURPOSES = ("outline", "explain", "qa", "digest", "quiz", "cheatsheet", "import")  # outline = mind map + transcript alignment

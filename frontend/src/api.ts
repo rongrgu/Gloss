@@ -71,6 +71,16 @@ export interface Prefs extends ProviderInfo {
   language_pinned: boolean // set in config.toml; doesn't follow the interface
 }
 
+/** A GitHub repo fetched for import (DESIGN.md §20): its readable files in reading order, with a default pick. */
+export interface RepoFile { path: string; kind: 'doc' | 'pdf' | 'notebook' | 'code'; size: number; selected: boolean; todo: boolean }
+export interface RepoListing { token: string; url: string; title: string; commit: string | null; files: RepoFile[] }
+/** One repository of an organisation / user link; `imported`: a lecture in this folder already came from it. */
+export interface OwnerRepo {
+  name: string; description: string | null; private: boolean; archived: boolean; fork: boolean
+  updated_at: string | null; size: number; html_url: string; imported: boolean
+}
+export type RepoFetch = ({ kind: 'repo' } & RepoListing) | { kind: 'owner'; owner: string; repos: OwnerRepo[] }
+
 export interface Course {
   id: string
   title: string
@@ -395,6 +405,9 @@ export const api = {
     fd.append('folder', folder)
     return req<Course>('POST', '/api/courses/import', fd)
   },
+  repoFetch: (url: string, folder = '') => req<RepoFetch>('POST', '/api/courses/repo/fetch', { url, folder }),
+  repoImport: (token: string, files: string[], folder: string, title: string) =>
+    req<Course>('POST', '/api/courses/repo/import', { token, files, folder, title }),
   library: (path: string) => req<Listing>('GET', `/api/library?path=${encodeURIComponent(path)}`),
   libraryTree: () => req<{ path: string; depth: number; kind: FolderKind }[]>('GET', '/api/library/tree'),
   mkdir: (parent: string, name: string) => req<{ path: string }>('POST', '/api/library/folders', { parent, name }),
