@@ -1,6 +1,6 @@
 [project]
 name = "glossr"
-version = "0.5.4"
+version = "0.5.5"
 description = "Ask questions right on your lecture slides. A local study app powered by your own Claude Code, Codex or Qwen Code, or an API key."
 readme = "README.md"
 license = "FSL-1.1-ALv2"
