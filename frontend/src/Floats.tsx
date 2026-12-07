@@ -19,8 +19,20 @@ export const elementAnchor = (el: React.RefObject<HTMLElement | null>): Anchor =
   el.current ? { box: el.current.getBoundingClientRect(), sel: { x: 0, y: 0, w: 1, h: 1 } } : null
 export const fixedAnchor = (box: Box): Anchor => () => ({ box, sel: { x: 0, y: 0, w: 1, h: 1 } })
 
-/** A fixed-position box placed next to its anchor. Re-placed whenever `tick` changes or it resizes. */
-function Popup({ anchor, width, tick, z, className, children, ...rest }: {
+/** Where a dragged box goes: its grab point follows the pointer, kept inside the viewport below the top bar. */
+export function dragTo(start: { left: number; top: number }, dx: number, dy: number,
+  size: { width: number; height: number }, view: { width: number; height: number }, minTop: number) {
+  const left = Math.min(Math.max(start.left + dx, 0), Math.max(view.width - size.width, 0))
+  const top = Math.min(Math.max(start.top + dy, minTop), Math.max(view.height - 40, minTop)) // keep the header reachable
+  return { left, top }
+}
+
+const HANDLE = '[data-drag]'
+const NOT_HANDLE = 'button, input, textarea, select, a, img'
+
+/** A fixed-position box placed next to its anchor. Re-placed whenever `tick` changes or it resizes — until the user
+ *  drags it by its header (`data-drag`); then it stays where it was put. */
+function Popup({ anchor, width, tick, z, className, children, onPointerDown, ...rest }: {
   anchor: Anchor
   width: number
   tick: number
@@ -29,6 +41,7 @@ function Popup({ anchor, width, tick, z, className, children, ...rest }: {
   children: React.ReactNode
 } & React.HTMLAttributes<HTMLDivElement>) {
   const el = useRef<HTMLDivElement>(null)
+  const moved = useRef<{ left: number; top: number } | null>(null)
   const [, force] = useState(0)
 
   useLayoutEffect(() => {
@@ -40,6 +53,13 @@ function Popup({ anchor, width, tick, z, className, children, ...rest }: {
       return
     }
     const bar = document.querySelector('.bar')?.getBoundingClientRect().bottom ?? 0
+    if (moved.current) {
+      const p = dragTo(moved.current, 0, 0, { width: box.offsetWidth, height: box.offsetHeight },
+        { width: innerWidth, height: innerHeight }, bar + 8)
+      box.style.left = p.left + 'px'
+      box.style.top = p.top + 'px'
+      return
+    }
     const p = placePopup(a.box, a.sel, width, box.offsetHeight || 300,
       { width: innerWidth, height: innerHeight }, bar + 8)
     box.style.left = p.left + 'px'
@@ -53,7 +73,35 @@ function Popup({ anchor, width, tick, z, className, children, ...rest }: {
     return () => ro.disconnect()
   }, [])
   void tick
-  return <div ref={el} className={'pop ' + className} style={{ zIndex: z }} {...rest}>{children}</div>
+
+  const grab = (e: React.PointerEvent<HTMLDivElement>) => {
+    onPointerDown?.(e)
+    const box = el.current
+    const t = e.target as HTMLElement
+    if (!box || e.button !== 0 || isNarrow() || !t.closest(HANDLE) || t.closest(NOT_HANDLE)) return
+    e.preventDefault()
+    const r = box.getBoundingClientRect()
+    const start = { left: r.left, top: r.top }
+    const bar = document.querySelector('.bar')?.getBoundingClientRect().bottom ?? 0
+    box.classList.add('dragging')
+    const move = (ev: PointerEvent) => {
+      const p = dragTo(start, ev.clientX - e.clientX, ev.clientY - e.clientY, { width: r.width, height: r.height },
+        { width: innerWidth, height: innerHeight }, bar + 8)
+      moved.current = p
+      box.style.left = p.left + 'px'
+      box.style.top = p.top + 'px'
+    }
+    const up = () => {
+      box.classList.remove('dragging')
+      removeEventListener('pointermove', move)
+      removeEventListener('pointerup', up)
+      removeEventListener('pointercancel', up)
+    }
+    addEventListener('pointermove', move)
+    addEventListener('pointerup', up)
+    addEventListener('pointercancel', up)
+  }
+  return <div ref={el} className={'pop ' + className} style={{ zIndex: z }} onPointerDown={grab} {...rest}>{children}</div>
 }
 
 export function Composer({ anchor, quote, tick, z, onCancel, onSubmit }: {
@@ -83,7 +131,7 @@ export function Composer({ anchor, quote, tick, z, onCancel, onSubmit }: {
   }
   return (
     <Popup anchor={anchor} width={320} tick={tick} z={z} className="composer">
-      <label htmlFor="ask">{quote ? m.askQuote : m.askRegion}</label>
+      <label htmlFor="ask" data-drag title={m.dragToMove}>{quote ? m.askQuote : m.askRegion}</label>
       {quote && <blockquote className="quote">{quote}</blockquote>}
       <textarea id="ask" ref={ta} value={q} placeholder={m.askPlaceholder}
         onChange={(e) => setQ(e.target.value)}
@@ -149,7 +197,7 @@ export function ChatBox({ cid, thread, stream, queuedBehind, anchor, tick, z, on
   return (
     <Popup anchor={anchor} width={360} tick={tick} z={z}
       className="cbox" role="dialog" aria-label={m.question(t.n)} onPointerDown={onFront}>
-      <div className="chead">
+      <div className="chead" data-drag title={m.dragToMove}>
         <span className="num">{t.n}</span>
         {t.rect ? (
           <img src={api.cropUrl(cid, t.id)} alt="" style={{ height: 36, maxWidth: 96, objectFit: 'contain', flex: 'none',

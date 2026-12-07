@@ -68,10 +68,43 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
     }
     reload()
   }
-  const importFile = (file: File | undefined) => {
-    if (!file) return
-    if (!/\.pdf$/i.test(file.name)) return setError(t.pdfOnly)
-    run(t.importing(file.name), () => api.importPdf(file, folder))
+  const SLIDES = /\.(pdf|pptx?|odp)$/i
+  const label = (f: File) => (/\.pdf$/i.test(f.name) ? t.importing(f.name) : t.importingSlides(f.name))
+  /** One file opens when it's in; several are imported one after another and the list shows them. */
+  const importFiles = async (files: File[]) => {
+    if (!files.length) return
+    const ok = files.filter((f) => SLIDES.test(f.name))
+    if (!ok.length) return setError(t.pdfOnly)
+    if (files.length === 1) return run(label(ok[0]), () => api.importPdf(ok[0], folder))
+    setError(null)
+    const failed = files.filter((f) => !SLIDES.test(f.name)).map((f) => `${f.name}: ${t.pdfOnly}`)
+    let imported = 0
+    for (const [i, f] of ok.entries()) {
+      setBusy(t.importingN(i + 1, ok.length, label(f)))
+      try {
+        await api.importPdf(f, folder)
+        imported++
+      } catch (e) {
+        failed.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    setBusy(null)
+    if (failed.length) setError(t.importSomeFailed(imported, failed))
+    reload()
+  }
+  const deleteLecture = (path: string, title: string) =>
+    confirm(t.deleteLectureConfirm(title)) && act(() => api.deleteLecture(path))
+  const deleteFolder = async (f: { path: string; name: string }) => {
+    let n
+    try {
+      n = await api.folderContents(f.path)
+    } catch (e) {
+      return setError(e instanceof Error ? e.message : String(e))
+    }
+    if (!n.lectures && !n.folders && !n.files) return confirm(t.deleteFolderConfirm(f.name)) && act(() => api.rmdir(f.path))
+    // something inside: say what and that it goes to the Trash, then ask once more
+    if (!confirm(t.deleteFolderFull(f.name, n)) || !confirm(t.deleteFolderAgain(f.name))) return
+    act(() => api.rmdir(f.path, true))
   }
 
   const importExams = async (files: FileList | null) => {
@@ -178,7 +211,7 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
       if (!e.dataTransfer.files.length) return
       e.preventDefault()
       setOver(false)
-      importFile(e.dataTransfer.files[0])
+      importFiles([...e.dataTransfer.files])
     },
   }
   const dragStart = (d: Drag) => (e: React.DragEvent) => {
@@ -220,8 +253,9 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
               accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
               onChange={(e) => { importExams(e.target.files); e.target.value = '' }} />
             {!fresh && <button className="btn primary" disabled={!!busy} onClick={() => fileRef.current?.click()}>{t.importPdf}</button>}
-            <input ref={fileRef} type="file" accept="application/pdf,.pdf" hidden
-              onChange={(e) => { importFile(e.target.files?.[0]); e.target.value = '' }} />
+            <input ref={fileRef} type="file" multiple hidden
+              accept="application/pdf,.pdf,.pptx,.ppt,.odp,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+              onChange={(e) => { importFiles([...(e.target.files ?? [])]); e.target.value = '' }} />
           </div>
           <div className="card-body">
 
@@ -243,8 +277,7 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
                   <RowMenu label={t.actions} items={[
                     { label: t.rename, onClick: () => rename(f.path, f.name) },
                     { label: t.moveTo, onClick: () => setMoving({ path: f.path, name: f.name }) },
-                    { label: t.deleteFolder, disabled: f.kind !== 'empty',
-                      onClick: () => confirm(t.deleteFolderConfirm(f.name)) && act(() => api.rmdir(f.path)) },
+                    { label: t.deleteFolder, onClick: () => deleteFolder(f) },
                   ]} />
                 </li>
               ))}
@@ -280,6 +313,7 @@ export default function Home({ folder, onOpen, notice }: { folder: string; onOpe
                         onClick: () => reorder(l.path, lectures[i + 2]?.path ?? null) },
                       { label: t.rename, onClick: () => rename(l.path, l.path.split('/').pop()!.replace(/\.(gls|gloss)$/, '')) },
                       { label: t.moveTo, onClick: () => setMoving({ path: l.path, name: l.title }) },
+                      { label: t.deleteLecture, disabled: !!busy, onClick: () => deleteLecture(l.path, l.title || l.path) },
                     ]} />
                   </li>
                 ))}

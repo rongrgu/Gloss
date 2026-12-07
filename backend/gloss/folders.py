@@ -87,9 +87,20 @@ def sort_key(meta: dict[str, str], path: Path) -> float:
         return path.stat().st_mtime
 
 
+def to_trash(p: Path) -> None:
+    """Move to the system Trash / Recycle Bin, so a mistaken delete can be undone there. Never deletes for good:
+    if the Trash can't take it, the error stops the delete."""
+    from send2trash import send2trash
+    try:
+        send2trash(str(p))
+    except Exception as e:  # noqa: BLE001 — send2trash raises OSError subclasses or its own TrashPermissionError
+        raise FolderError(f"could not move {p.name} to the Trash: {e}", 500) from e
+
+
 class Folders:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, trash: Callable[[Path], None] | None = None):
         self.root = Path(root).expanduser().resolve()
+        self.trash = trash or (lambda p: to_trash(p))  # looked up per call: tests swap `to_trash` for a stand-in
 
     # --- paths ---
 
@@ -212,15 +223,49 @@ class Folders:
         shutil.move(str(src), str(dst))
         return src, dst
 
-    def rmdir(self, rel: str) -> None:
+    def rmdir(self, rel: str, everything: bool = False) -> None:
+        """Remove a folder. An empty one (system junk files aside) goes for good; with `everything`, a folder with
+        lectures, quizzes or anything else goes to the Trash whole."""
         d = self._existing(rel)
         if not d.is_dir() or d == self.root:
             raise FolderError("not a folder")
         if any(e.name not in IGNORED for e in d.iterdir()):
-            raise FolderError("folder is not empty", 409)
+            if not everything:
+                raise FolderError("folder is not empty", 409)
+            self.trash(d)
+            return
         for e in d.iterdir():
             e.unlink()
         d.rmdir()
+
+    def contents(self, rel: str) -> dict[str, int]:
+        """What deleting a folder would take with it: lectures and subfolders at any depth, and other files
+        (quizzes, study profile, cheatsheets, past exams…)."""
+        d = self._existing(rel)
+        if not d.is_dir():
+            raise FolderError("not a folder")
+        n = {"lectures": 0, "folders": 0, "files": 0}
+        for e in d.rglob("*"):
+            if e.name in IGNORED or e.name.endswith(("-wal", "-shm")):
+                continue
+            if e.is_dir():
+                n["folders"] += not any(part.startswith(".") for part in e.relative_to(d).parts)
+            elif e.suffix in LECTURE_SUFFIXES:
+                n["lectures"] += 1
+            else:
+                n["files"] += 1
+        return n
+
+    def remove_lecture(self, rel: str) -> Path:
+        """Move one lecture file to the Trash (with any SQLite side files). The caller closes it first."""
+        f = self._existing(rel)
+        if not f.is_file() or f.suffix not in LECTURE_SUFFIXES:
+            raise FolderError("not a Gloss file")
+        self.trash(f)
+        for side in (f.with_name(f.name + "-wal"), f.with_name(f.name + "-shm")):
+            if side.exists():
+                self.trash(side)
+        return f
 
     def _existing(self, rel: str) -> Path:
         p = self.resolve(rel)

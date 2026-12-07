@@ -49,6 +49,7 @@ export interface Tree {
   title: string
   subtitle?: string
   children: TreeTopic[]
+  skip?: { page: number; reason: string }[] // pages that need no explanation: not explained until asked (§5.2)
 }
 
 /** App-wide preferences (DESIGN.md §9.3). */
@@ -100,6 +101,9 @@ export interface Digest {
   created_at: string
   new_messages: number // library-relative folder, null if the file is outside the library
 }
+
+/** What deleting a folder takes with it: lectures and subfolders at any depth, other files (quizzes, profile…). */
+export interface FolderContents { lectures: number; folders: number; files: number }
 
 /** Library folder tree (DESIGN.md §13.2). Paths are library-relative with '/' separators. */
 export type FolderKind = 'course' | 'group' | 'empty'
@@ -394,7 +398,12 @@ export const api = {
   library: (path: string) => req<Listing>('GET', `/api/library?path=${encodeURIComponent(path)}`),
   libraryTree: () => req<{ path: string; depth: number; kind: FolderKind }[]>('GET', '/api/library/tree'),
   mkdir: (parent: string, name: string) => req<{ path: string }>('POST', '/api/library/folders', { parent, name }),
-  rmdir: (path: string) => req<{ ok: true }>('DELETE', `/api/library/folders?path=${encodeURIComponent(path)}`),
+  // everything: a folder with lectures or other files, after two confirmations; it goes to the Trash
+  rmdir: (path: string, everything = false) =>
+    req<{ ok: true }>('DELETE', `/api/library/folders?path=${encodeURIComponent(path)}${everything ? '&everything=true' : ''}`),
+  folderContents: (path: string) =>
+    req<FolderContents>('GET', `/api/library/folders/contents?path=${encodeURIComponent(path)}`),
+  deleteLecture: (path: string) => req<{ ok: true }>('DELETE', `/api/library/lectures?path=${encodeURIComponent(path)}`),
   rename: (path: string, name: string) => req<{ path: string }>('POST', '/api/library/rename', { path, name }),
   move: (path: string, to: string) => req<{ path: string }>('POST', '/api/library/move', { path, to }),
   reorder: (path: string, before: string | null) => req<Listing>('POST', '/api/library/reorder', { path, before }),

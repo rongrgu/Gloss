@@ -1,6 +1,6 @@
 // Interface language (DESIGN.md §9.3): one dictionary per locale; `en` must have the same keys as `zh`.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { api } from './api'
+import { api, type FolderContents } from './api'
 
 export type Locale = 'zh' | 'en'
 
@@ -21,8 +21,9 @@ const zh = {
 
   // home
   backendDown: '连不上 Gloss 后台。请确认已运行 `uv run gloss`。',
-  pdfOnly: '只支持 PDF 文件。',
+  pdfOnly: '只支持 PDF 和 PowerPoint（.pptx）课件。',
   importing: (name: string) => `正在导入 ${name}…`,
+  importingSlides: (name: string) => `正在把 ${name} 转成 PDF 并导入…（第一次可能要一分钟）`,
   savedLocally: '所有内容自动保存在本地',
   noCli: '没有找到 Claude Code（claude）、Codex（codex）或 Qwen Code（qwen）。可以浏览已有内容，但不能生成讲解或提问。安装其中一个并登录（或配置好 API key）后，重新启动 Gloss。',
   notLoggedInQwen: 'Qwen Code 还没有配置模型和 API key（~/.qwen/settings.json）。配置好之后，才能生成讲解和提问。',
@@ -39,7 +40,7 @@ const zh = {
     qwen_api: 'DASHSCOPE_API_KEY，按量付费', glm_api: 'ZAI_API_KEY，按量付费' } as Record<string, string>,
   usingAi: (name: string) => `正在使用 ${name}`,
   switchAi: (name: string) => `换成 ${name}`,
-  dropHint: '把 PDF 拖到这里，或点击选择文件',
+  dropHint: '把 PDF 或 PPT 拖到这里，或点击选择文件',
   recent: '最近打开',
   fileMissing: '文件已不存在',
   untitled: '（无标题）',
@@ -53,7 +54,7 @@ const zh = {
   folderName: '文件夹名称',
   importPdf: '导入课件',
   importExam: '导入试卷 / 测验',
-  importInto: (name: string) => `把 PDF 拖到这里，导入到「${name}」`,
+  importInto: (name: string) => `把 PDF 或 PPT 拖到这里，导入到「${name}」`,
   foldersH: '文件夹',
   materialsH: '课程资料',
   unfiledH: '未归类资料',
@@ -64,7 +65,7 @@ const zh = {
   kindEmpty: '空文件夹',
   lectureMeta: (slides: number, q: number) => `${slides} 页${q ? ` · ${q} 个问题` : ''}`,
   mixedNote: '这个课程文件夹里还有子文件夹。对这个文件夹出测验时，子文件夹里的讲次也会算进去。',
-  emptyFolder: '这个文件夹是空的。把 PDF 拖进来导入，或者新建子文件夹。',
+  emptyFolder: '这个文件夹是空的。把 PDF 或 PPT 拖进来导入，或者新建子文件夹。',
   reorderHint: '拖动可以调整讲次顺序；拖到文件夹上可以移进去。',
   actions: '更多操作',
   rename: '重命名',
@@ -74,6 +75,12 @@ const zh = {
   moveDown: '下移',
   deleteFolder: '删除文件夹',
   deleteFolderConfirm: (name: string) => `删除空文件夹「${name}」？`,
+  deleteFolderFull: (name: string, n: FolderContents) => `「${name}」里有${[n.lectures && `${n.lectures} 讲课件`, n.folders && `${n.folders} 个子文件夹`, n.files && `${n.files} 个其他文件（测验、学习档案、cheatsheet、试卷等）`].filter(Boolean).join('、') || '一些文件'}。\n\n删除后整个文件夹会移到废纸篓，里面的问答、笔记、测验记录都会一起移走。要删除吗？`,
+  deleteFolderAgain: (name: string) => `再确认一次：把「${name}」和里面的所有内容移到废纸篓？`,
+  deleteLecture: '删除',
+  deleteLectureConfirm: (title: string) => `删除「${title}」？\n\n这一讲的讲解、问答和笔记会一起删掉。文件会移到废纸篓，需要的话可以从那里找回。`,
+  importingN: (i: number, n: number, what: string) => `第 ${i} / ${n} 个：${what}`,
+  importSomeFailed: (ok: number, failed: string[]) => `导入了 ${ok} 个，有 ${failed.length} 个没导入：${failed.join('；')}`,
   moveTitle: (name: string) => `把「${name}」移动到`,
   unreadable: '无法读取这个文件',
 
@@ -379,6 +386,8 @@ const zh = {
   explainFailed: '讲解生成失败：',
   explainNone: '这一页的讲解还没有生成。讲解在第一次打开时生成，之后保存在文件里。',
   explainGenerate: '生成讲解',
+  dragToMove: '拖动标题栏可以移动',
+  explainSkip: (reason: string) => `这页应该不用讲解${reason ? `（${reason}）` : ''}。需要的话点“生成讲解”。`,
   noteSaved: '已保存',
   noteSaving: '正在保存…',
   noteFailed: '保存失败，请检查后台是否在运行',
@@ -454,8 +463,9 @@ const en: Messages = {
   switchLabel: '切换到中文',
 
   backendDown: "Can't reach the Gloss backend. Make sure `uv run gloss` is running.",
-  pdfOnly: 'Only PDF files are supported.',
+  pdfOnly: 'Only PDF and PowerPoint (.pptx) slides are supported.',
   importing: (name) => `Importing ${name}…`,
+  importingSlides: (name) => `Converting ${name} to PDF and importing… (the first time can take a minute)`,
   savedLocally: 'Everything is saved locally',
   noCli: "None of Claude Code (claude), Codex (codex) or Qwen Code (qwen) was found. You can browse existing courses, but not generate explanations or ask questions. Install one, log in (or set up its API key), and restart Gloss.",
   notLoggedInQwen: "Qwen Code has no model or API key set up yet (~/.qwen/settings.json). Set one up to generate explanations and ask questions.",
@@ -472,7 +482,7 @@ const en: Messages = {
     qwen_api: 'DASHSCOPE_API_KEY, billed per use', glm_api: 'ZAI_API_KEY, billed per use' },
   usingAi: (name) => `Using ${name}`,
   switchAi: (name) => `Switch to ${name}`,
-  dropHint: 'Drop a PDF here, or click to choose a file',
+  dropHint: 'Drop a PDF or PowerPoint here, or click to choose a file',
   recent: 'Recent',
   fileMissing: 'File no longer exists',
   untitled: '(untitled)',
@@ -485,7 +495,7 @@ const en: Messages = {
   folderName: 'Folder name',
   importPdf: 'Import lecture slides',
   importExam: 'Import exam / quiz',
-  importInto: (name) => `Drop a PDF here to import it into “${name}”`,
+  importInto: (name) => `Drop a PDF or PowerPoint here to import it into “${name}”`,
   foldersH: 'Folders',
   materialsH: 'Materials',
   unfiledH: 'Unfiled materials',
@@ -496,7 +506,7 @@ const en: Messages = {
   kindEmpty: 'Empty',
   lectureMeta: (slides, q) => `${slides} slides${q ? ` · ${q} question${q === 1 ? '' : 's'}` : ''}`,
   mixedNote: 'This course folder also has subfolders. A quiz on this folder includes the lectures in them too.',
-  emptyFolder: 'This folder is empty. Drop a PDF here to import it, or create a subfolder.',
+  emptyFolder: 'This folder is empty. Drop a PDF or PowerPoint here to import it, or create a subfolder.',
   reorderHint: 'Drag lectures to reorder them, or onto a folder to move them there.',
   actions: 'More actions',
   rename: 'Rename',
@@ -506,6 +516,12 @@ const en: Messages = {
   moveDown: 'Move down',
   deleteFolder: 'Delete folder',
   deleteFolderConfirm: (name) => `Delete the empty folder “${name}”?`,
+  deleteFolderFull: (name, n) => `“${name}” contains ${[n.lectures && `${n.lectures} lecture${n.lectures > 1 ? 's' : ''}`, n.folders && `${n.folders} subfolder${n.folders > 1 ? 's' : ''}`, n.files && `${n.files} other file${n.files > 1 ? 's' : ''} (quizzes, study profile, cheatsheets, exams…)`].filter(Boolean).join(', ') || 'some files'}.\n\nThe whole folder will be moved to the Trash, with all its questions, notes and quiz history. Delete it?`,
+  deleteFolderAgain: (name) => `Just to be sure: move “${name}” and everything in it to the Trash?`,
+  deleteLecture: 'Delete',
+  deleteLectureConfirm: (title) => `Delete “${title}”?\n\nIts explanations, questions and notes go with it. The file is moved to the Trash, so you can get it back from there.`,
+  importingN: (i, n, what) => `${i} of ${n}: ${what}`,
+  importSomeFailed: (ok, failed) => `Imported ${ok}; ${failed.length} not imported: ${failed.join('; ')}`,
   moveTitle: (name) => `Move “${name}” to`,
   unreadable: "Can't read this file",
 
@@ -803,6 +819,8 @@ const en: Messages = {
   explainFailed: 'Explanation failed: ',
   explainNone: "This slide's explanation hasn't been generated yet. It's generated the first time you open the slide, then saved in the file.",
   explainGenerate: 'Generate explanation',
+  dragToMove: 'Drag the header to move',
+  explainSkip: (reason) => `This slide probably doesn't need an explanation${reason ? ` (${reason})` : ''}. Click “Generate explanation” if you want one.`,
   noteSaved: 'Saved',
   noteSaving: 'Saving…',
   noteFailed: 'Save failed; check that the backend is running',

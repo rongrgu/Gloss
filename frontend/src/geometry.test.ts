@@ -110,3 +110,17 @@ describe('i18n', () => {
     expect(Object.keys(MESSAGES.en).sort()).toEqual(Object.keys(MESSAGES.zh).sort())
   })
 })
+
+import { dragTo } from './Floats'
+
+describe('dragTo', () => {
+  const size = { width: 300, height: 200 }
+  const view = { width: 1000, height: 800 }
+  it('follows the pointer', () => {
+    expect(dragTo({ left: 100, top: 100 }, 50, 30, size, view, 60)).toEqual({ left: 150, top: 130 })
+  })
+  it('stays inside the viewport and below the bar', () => {
+    expect(dragTo({ left: 100, top: 100 }, -500, -500, size, view, 60)).toEqual({ left: 0, top: 60 })
+    expect(dragTo({ left: 100, top: 100 }, 2000, 2000, size, view, 60)).toEqual({ left: 700, top: 760 })
+  })
+})

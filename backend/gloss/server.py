@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -32,6 +33,7 @@ from .export import export_markdown
 from .folders import EPSILON, LECTURE_SUFFIX, LECTURE_SUFFIXES, FolderError, Folders, key_between
 from .i18n import LANGUAGE_FOR, Prefs
 from .ingest import IngestError, create_course
+from .convert import SLIDE_SUFFIXES, ConvertError, to_pdf
 from .jobs import JobManager
 from .quiz import TYPES, QuizMaker, QuizStore, all_quizzes
 from .digest import Digester, digest_dict
@@ -134,6 +136,15 @@ class Library:
         if changed:
             self.recent_file.write_text(json.dumps([{k: it[k] for k in ("path", "title", "opened_at")}
                                                     for it in items], ensure_ascii=False, indent=1))
+
+    def removed(self, p: Path) -> None:
+        """Drop files at or under `p` from the recent list (deleted lecture or folder)."""
+        p = p.resolve()
+        items = self.recent()
+        keep = [it for it in items if not (Path(it["path"]) == p or Path(it["path"]).is_relative_to(p))]
+        if len(keep) != len(items):
+            self.recent_file.write_text(json.dumps([{k: it[k] for k in ("path", "title", "opened_at")}
+                                                    for it in keep], ensure_ascii=False, indent=1))
 
     def recent(self) -> list[dict[str, Any]]:
         try:
@@ -513,8 +524,28 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
         return {"path": folders.mkdir(body.parent, body.name)}
 
     @app.delete("/api/library/folders")
-    def remove_folder(path: str):
-        folders.rmdir(path)
+    def remove_folder(path: str, everything: bool = False):
+        """`everything`: the folder has lectures or other files and the user confirmed twice; it goes to the Trash."""
+        if everything:
+            p = folders.resolve(path)
+            close_under(p)
+            folders.rmdir(path, everything=True)
+            library.removed(p)
+        else:
+            folders.rmdir(path)
+        return {"ok": True}
+
+    @app.get("/api/library/folders/contents")
+    def folder_contents(path: str):
+        return folders.contents(path)
+
+    @app.delete("/api/library/lectures")
+    def remove_lecture(path: str):
+        """A lecture imported by mistake: closed, then moved to the Trash."""
+        p = folders.resolve(path)
+        close_under(p)
+        folders.remove_lecture(path)
+        library.removed(p)
         return {"ok": True}
 
     @app.post("/api/library/rename")
@@ -880,11 +911,18 @@ def create_app(config: Config | None = None, provider: LLMProvider | None = None
 
     @app.post("/api/courses/import")
     async def import_pdf(file: UploadFile = File(...), title: str | None = Form(None), folder: str = Form("")):
-        stem = Path(file.filename or "course.pdf").stem
+        name = Path(file.filename or "course.pdf")
+        stem, suffix = name.stem, name.suffix.lower()
+        data = await file.read()
+        if suffix in SLIDE_SUFFIXES:  # PowerPoint: through LibreOffice to a PDF first
+            try:
+                data = await asyncio.to_thread(to_pdf, data, suffix)
+            except ConvertError as e:
+                raise HTTPException(422, str(e)) from e
         out = library.new_path(stem, folders.folder(folder))
         with tempfile.TemporaryDirectory() as tmp:
             pdf = Path(tmp) / f"{stem}.pdf"  # create_course falls back to the file name for the title
-            pdf.write_bytes(await file.read())
+            pdf.write_bytes(data)
             try:
                 course = create_course(pdf, out, title=title or None)
             except IngestError as e:
